@@ -204,7 +204,7 @@ class ActivationWidget(QtWidgets.QWidget):
                 
         
         loadings_df = pd.DataFrame(loadings_dict)
-        loadings_df.to_csv('../NNmodels/results/pathwise_loadings.csv')
+        loadings_df.to_csv('NNmodels/results/pathwise_loadings.csv')
 
 
         self.pathwaysInfoModel.setHeaderData(0, Qt.Horizontal, "Pathway")

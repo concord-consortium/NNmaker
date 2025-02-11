@@ -378,7 +378,7 @@ class AnalysisWidget(QtWidgets.QWidget):
             
         # dump json file with attribute-wise alignments
 
-        with open('attribute_alignments.json', 'w') as f:
+        with open('NNmodels/results/attribute_alignments.json', 'w') as f:
             json.dump(attributewise_alignments, f)
 
 
