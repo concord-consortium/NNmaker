@@ -8,11 +8,13 @@ The repository has two main components:
 
 The code for training neural network models on our predefined datasets, designing attributes file, and storing the activations of our model is present in the NNmodels directory. 
 
+```
 |-- NNmaker
 |   |-- NNmodels
 |   |   |-- code
 |   |   |-- data
 |   |   |-- results
+'''
 
 `'code '` contains the code for training the models, `'data'` contains the datasets, and `'results'` contains the trained models and their activations.
 
