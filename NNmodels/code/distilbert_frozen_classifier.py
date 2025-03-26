@@ -62,8 +62,7 @@ class Triage(Dataset):
             None,
             add_special_tokens=True,
             max_length=self.max_len,
-            pad_to_max_length=True,
-            # padding='max_length',
+            padding='max_length',
             return_token_type_ids=True,
             truncation=True
         )
@@ -220,13 +219,15 @@ if __name__ == '__main__':
     parser.add_argument('--model_name', type=str, default='distilbert-base-uncased')
     parser.add_argument('--batch_size', type=int, default=8)
     parser.add_argument('--emb_dim', type=int, default=768)
-    parser.add_argument('--epochs', type=int, default=3)
+    parser.add_argument('--epochs', type=int, default=10)
     parser.add_argument('--lr', type=float, default=1e-3)
     parser.add_argument('--complexity', type=str, default='simple')
     parser.add_argument('--max_len', type=int, default=256)
     parser.add_argument('--sent_rep', type=str, default='cls')
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
+
+    print(args)
 
     set_seed(args.seed)
 
