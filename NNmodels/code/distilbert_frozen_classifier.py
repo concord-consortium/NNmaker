@@ -297,35 +297,36 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
             curr_tokens             = []
 
             for idx, token in enumerate(tokens):
-                try:
-                    if token in ['[CLS]', '[SEP]', '[PAD]']:
-                        continue
-                    
-                    elif token.startswith('##'):                        
-                        continue
+                if token in ['[CLS]', '[SEP]', '[PAD]']:
+                    continue
+                
+                elif token.startswith('##') == False:                        
+            
+                    word = ''.join(curr_tokens)
+                    wordwise_attn = np.sum(np.array(curr_attns), axis=0)
+                    word_idx += 1
 
-                    elif curr_tokens != []:
-                        word = ''.join(curr_tokens)
-                        wordwise_attn = np.sum(np.array(curr_attns), axis=0)
-                        word_idx += 1
+                    datawise_attentions[sent_idx][word_idx]['attn'] = wordwise_attn
+                    datawise_attentions[sent_idx][word_idx]['word'] = word
 
-                        datawise_attentions[sent_idx][word_idx]['attn'] = wordwise_attn
-                        datawise_attentions[sent_idx][word_idx]['word'] = word
+                    curr_attns = []
+                    curr_tokens = []
 
-                        curr_attns = []
-                        curr_tokens = []
+                curr_attns.append(tokenwise_attentions[idx].item())                    
+                curr_tokens.append(token)                
+            
 
-                    curr_attns.append(tokenwise_attentions[idx].item())
-                    if token.startswith('##'):
-                        curr_tokens.append(token[2:])
-                    else:
-                        curr_tokens.append(token)
-                except Exception as e:
-                    print(e)
-                    import pdb; pdb.set_trace()
+            word = ''.join(curr_tokens)
+            word = word.replace('##', '')
+            wordwise_attn = np.sum(np.array(curr_attns), axis=0)
+            word_idx += 1
+
+            datawise_attentions[sent_idx][word_idx]['attn'] = wordwise_attn
+            datawise_attentions[sent_idx][word_idx]['word'] = word
+
 
     with open(f'../results/yelp_review.distilbert_frozen_classifier_{args.complexity}.attns.json', 'w') as f:
-        json.dump(datawise_attentions, f)
+        json.dump(datawise_attentions, f, indent=4)
 
 
     for word_idx in range(0, 256):
