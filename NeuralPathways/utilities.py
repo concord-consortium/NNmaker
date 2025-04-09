@@ -43,7 +43,7 @@ class PearsonCorrelationClassifier(BaseEstimator, ClassifierMixin):
         # Check that X and y have correct shape
         X, y = check_X_y(X, y)
 
-        # Store the classes seen during fit
+        # Store the classes seen during fit        
         self.classes_ = unique_labels(y)
 
         # In the binary case we only need a vector
@@ -65,6 +65,7 @@ class PearsonCorrelationClassifier(BaseEstimator, ClassifierMixin):
 
         self.coef_ = self.correlation_matrix_
 
+        
         # Return the classifier
         return self
 

@@ -84,7 +84,12 @@ def compute_pathway_alignments(**args):
         else:
             clf = PearsonCorrelationClassifier()
 
+        print("Fitting alignment for attribute: ", attribute)
+
         try:
+            # print(s.PATHWAYS_ACTIVATIONS)
+            # print(s.ATTRIBUTE_MODEL.df[attribute])
+
             clf.fit(s.PATHWAYS_ACTIVATIONS, s.ATTRIBUTE_MODEL.df[attribute])
 
             s.ATTRIBUTE_ALIGNMENT_CLFS[attribute]       = clf
@@ -94,6 +99,10 @@ def compute_pathway_alignments(**args):
 
             # print(attribute, cohen_kappa_score(preds, s.ATTRIBUTE_MODEL.df[attribute]))
 
-        except ConvergenceWarning as e:
+        # except ConvergenceWarning as e:
+        #     pass
+        except Exception as e:
+            print(attribute, cohen_kappa_score(preds, s.ATTRIBUTE_MODEL.df[attribute]), end="\n")
             pass
-        print(attribute, cohen_kappa_score(preds, s.ATTRIBUTE_MODEL.df[attribute]), end="\r")
+
+        # print(attribute, cohen_kappa_score(preds, s.ATTRIBUTE_MODEL.df[attribute]), end="\n")

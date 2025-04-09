@@ -204,7 +204,20 @@ class ActivationWidget(QtWidgets.QWidget):
                 
         
         loadings_df = pd.DataFrame(loadings_dict)
-        loadings_df.to_csv('NNmodels/results/pathwise_loadings.csv')
+        loadings_df.to_csv('NNmodels/results/pathway_loadings.csv')
+
+        ## After extracting the pathways, we can use it to store the activations for each instance in the dataset relatively easily
+
+        act_arr     = s.PATHWAYS_ACTIVATIONS
+        act_dict    = ddict(list)
+
+        for i in range(act_arr.shape[1]):
+            act_dict[f'Pathway_{i}'] = act_arr[:, i]
+
+        act_df = pd.DataFrame(act_dict)
+        act_df.to_csv('NNmodels/results/pathway_activations.csv')
+        # import pdb; pdb.set_trace()
+
 
 
         self.pathwaysInfoModel.setHeaderData(0, Qt.Horizontal, "Pathway")
