@@ -5,6 +5,7 @@ import re
 import json
 import argparse
 import string
+import math
 from tqdm import tqdm
 from collections import defaultdict as ddict
 
@@ -23,92 +24,13 @@ from torch.utils.data import Dataset, DataLoader
 import transformers
 from transformers import AutoTokenizer, AutoModel
 
+from helper import *
+from dataloader import *
+
+import shap
+
 ### set seed for reproducibility ###
 
-def set_seed(seed):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
-        torch.backends.cudnn.enabled = True
-    print(f"Seed set to {seed}")
-
-
-
-
-### processing text and data ###
-def process_text(text):
-    text = str(text).lower()
-    text = re.sub(
-        f"[{re.escape(string.punctuation)}]", " ", text
-    )
-    text = " ".join(text.split())
-    return text
-
-
-class Triage(Dataset):
-    def __init__(self, dataframe, tokenizer, max_len):
-        self.len = len(dataframe)
-        self.data = dataframe
-        self.tokenizer = tokenizer
-        self.max_len = max_len
-        
-    def __getitem__(self, index):
-        title = str(self.data.clean_text[index])
-        inputs = self.tokenizer.encode_plus(
-            title,
-            None,
-            add_special_tokens=True,
-            max_length=self.max_len,
-            padding='max_length',
-            return_token_type_ids=True,
-            truncation=True
-        )
-        ids = inputs['input_ids']
-        mask = inputs['attention_mask']
-
-        return {
-            'ids': torch.tensor(ids, dtype=torch.long),
-            'mask': torch.tensor(mask, dtype=torch.long),
-            'targets': torch.tensor(self.data.label[index], dtype=torch.long)
-        } 
-    
-    def __len__(self):
-        return self.len
-
-
-def load_data(tokenizer, args):
-    
-    train_df                = pd.read_csv('../data/yelp_review_train.csv')
-    test_df                 = pd.read_csv('../data/yelp_review_test.csv')
-
-    train_df["clean_text"]  = train_df.text.map(process_text)
-    test_df["clean_text"]   = test_df.text.map(process_text)
-
-    train_df['label']       = train_df['rating'].map(lambda x: 1 if x == 'positive' else 0)
-    test_df['label']        = test_df['rating'].map(lambda x: 1 if x == 'positive' else 0)
-
-    validation_df           = train_df.sample(frac=0.1, random_state=42)
-    train_df                = train_df.drop(validation_df.index)
-
-    train_df                = train_df.reset_index(drop=True)
-    validation_df           = validation_df.reset_index(drop=True)
-
-    training_set            = Triage(train_df, tokenizer, args.max_len)
-    validation_set          = Triage(validation_df, tokenizer, args.max_len)
-    testing_set             = Triage(test_df, tokenizer, args.max_len)
-
-    train_params            = {'batch_size': args.batch_size, 'shuffle': True, 'num_workers': 0}
-    test_params             = {'batch_size': args.batch_size, 'shuffle': False, 'num_workers': 0}
-
-    training_loader         = DataLoader(training_set, **train_params)
-    validation_loader       = DataLoader(validation_set, **test_params)
-    testing_loader          = DataLoader(testing_set, **test_params)
-
-    return training_loader, validation_loader, testing_loader, train_df, validation_df, test_df
 
 
 class BERTClassifier(torch.nn.Module):
@@ -158,7 +80,50 @@ class BERTClassifier(torch.nn.Module):
 
         logits          = self.classifier(hidden_state)
 
-        return {'logits': logits, 'attentions': cls_token_attention}
+        return {'logits': logits, 'attentions': cls_token_attention, 'hidden': output_embs}
+
+
+
+def get_updated_attentions(model, modified_cls, hidden_state, mask):
+
+    model.eval()
+
+    num_layers  = len(model.model.transformer.layer)
+    num_heads   = model.model.config.n_heads
+    hidden_dim  = model.model.config.dim
+    head_dim    = hidden_dim // num_heads
+
+    modified_cls = torch.Tensor(modified_cls).to(device)
+
+    all_layer_attentions    = []
+
+    layer_idx = -1
+    attention = model.model.transformer.layer[layer_idx].attention
+
+    # Compute query from modified CLS
+    Q_cls = attention.q_lin(modified_cls.unsqueeze(0))  # shape: [1, hidden_dim]
+
+    # Compute keys from all tokens
+    K_all = attention.k_lin(hidden_state)  # shape: [seq_len, hidden_dim]
+
+    # Reshape for multi-head
+    
+    Q_split = Q_cls.view(-1, num_heads, head_dim).transpose(0, 1)     # shape: [num_heads, 1, head_dim]
+    K_split = K_all.view(-1, num_heads, head_dim).transpose(0, 1)     # shape: [num_heads, seq_len, head_dim]
+
+    # Attention computation
+    scores = torch.matmul(Q_split, K_split.transpose(-1, -2)) / math.sqrt(head_dim)
+    mask   = torch.log(mask)
+
+    scores = scores + mask
+    attn_weights = torch.softmax(scores, dim=-1)  # [num_heads, 1, seq_len]
+
+    # Average across heads
+    avg_heads = attn_weights.mean(dim=0).squeeze(0)  # shape: [seq_len]
+
+    scores = avg_heads.detach().cpu().numpy().tolist()
+
+    return scores
 
 
 def train(model, training_loader, loss_function, optimizer, epoch):
@@ -203,7 +168,6 @@ def train(model, training_loader, loss_function, optimizer, epoch):
     accuracy = (np.array(y_true) == np.array(y_pred)).mean()
     print(f"Training Accuracy: {accuracy}")
     
-
 
 def valid(model, testing_loader):
     model.eval()
@@ -300,9 +264,10 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
                 if token in ['[CLS]', '[SEP]', '[PAD]']:
                     continue
                 
-                elif token.startswith('##') == False:                        
+                elif token.startswith('##') == False and len(curr_tokens) > 0:                        
             
                     word = ''.join(curr_tokens)
+                    word = word.replace('##', '')
                     wordwise_attn = np.sum(np.array(curr_attns), axis=0)
                     word_idx += 1
 
@@ -325,7 +290,7 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
             datawise_attentions[sent_idx][word_idx]['word'] = word
 
 
-    with open(f'../results/yelp_review.distilbert_frozen_classifier_{args.complexity}.attns.json', 'w') as f:
+    with open(f'../distilbert_results/yelp_review.distilbert_frozen_classifier_{args.complexity}.attns.json', 'w') as f:
         json.dump(datawise_attentions, f, indent=4)
 
 
@@ -348,11 +313,187 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
 
     # how to keep only specific columns in the dataframe
     
-    attribute_df.to_csv(f'../results/yelp_review.attributes_distilbert_frozen_classifier_{args.complexity}.csv', index=False)
+    attribute_df.to_csv(f'../distilbert_results/yelp_review.attributes_distilbert_frozen_classifier_{args.complexity}.csv', index=False)
     
+
+def dump_pathwise_attn(test_df, model, testing_loader, tokenizer, args):
+
+    y_true       = []
+    y_pred       = []
+    y_pred_probs = []
+
+    datawise_attentions = ddict(list)
+    max_words   = 256
+
+    model.eval()
+
+    instancewise_activations = json.load(open(f'../distilbert_results/yelp_NN_activations_frozen_distilbert_{args.complexity}.json', 'r'))['hidden']
+
+    pathway_loadings         = pd.read_csv(f'../distilbert_results/pathway_loadings.csv')
+
+    num_pathways             = list(pathway_loadings['Pathway'].unique())
+    num_neurons              = args.hidden_dim
+
+    first_mlp_loading        = ddict(list)
+
+    for pathway in num_pathways:
+        for neuron in range(num_neurons):
+            first_mlp_loading[pathway].append(pathway_loadings[(pathway_loadings['Pathway'] == pathway)& (pathway_loadings['Neuron']== neuron)]['Loading'].values[0])
+
+    # import pdb; pdb.set_trace()
+
+    
+    with torch.no_grad():
+
+        cls_bias        = model.classifier[0].bias.detach().cpu().numpy()
+        cls_weight      = np.array(model.classifier[0].weight.detach().cpu().numpy())
+        cls_weight_inv  = np.linalg.pinv(cls_weight)
+
+        for sent_idx, data in enumerate(testing_loader, 0):
+            print(f"Processing sentence {sent_idx}", end='\r')
+
+            ids             = data['ids'].to(device, dtype = torch.long)
+            mask            = data['mask'].to(device, dtype = torch.long)
+            targets         = data['targets'].to(device, dtype = torch.long)
+
+            output_dict     = model(ids, mask)
+
+            hidden_state    = output_dict['hidden']
+            outputs         = output_dict['logits'].squeeze()
+
+            big_val, big_idx = torch.max(outputs.data, dim=0)
+            probabilities    = F.softmax(outputs, dim=0)[1].cpu().item()
+
+            y_pred_probs.append(probabilities)
+            y_true.append(targets.cpu().item())
+            y_pred.append(big_idx.cpu().item())
+
+            tokens                  = tokenizer.convert_ids_to_tokens(ids.squeeze().cpu().numpy())
+
+            for pathway in num_pathways:
+                neuron_activations = instancewise_activations[sent_idx][:num_neurons]
+                
+                #elementwise operations of neuron activations and pathway loadings
+
+                pathway_activations = neuron_activations * np.array(first_mlp_loading[pathway])
+
+                biased_pathway_activations = pathway_activations + cls_bias
+
+                biased_pathway_activations = biased_pathway_activations.reshape(-1, 1)
+
+                updated_cls_embedding   = np.matmul(cls_weight_inv, biased_pathway_activations).squeeze()
+
+                
+                scores     = get_updated_attentions(model, updated_cls_embedding, hidden_state, mask)        
+
+                curr_attns              = []
+                word_idx                = 0 
+                curr_tokens             = []
+
+                for idx, token in enumerate(tokens):
+                
+                    if token in ['[CLS]', '[SEP]', '[PAD]']:
+                        continue
+                    
+                    elif token.startswith('##') == False and len(curr_tokens) > 0:                        
+
+                        word = ''.join(curr_tokens)
+                        word = word.replace('##', '')
+                        wordwise_attn = np.sum(np.array(curr_attns), axis=0)
+                        word_idx += 1
+                        
+                        datawise_attentions['sentence'].append(sent_idx)
+                        datawise_attentions['word_idx'].append(word_idx)
+                        datawise_attentions['word'].append(word)
+                        datawise_attentions['attn'].append(wordwise_attn)
+                        datawise_attentions['pathway'].append(pathway)
+
+
+                        curr_attns = []
+                        curr_tokens = []
+
+                    curr_attns.append(scores[idx])                    
+                    curr_tokens.append(token)
+
+                    
+                word = ''.join(curr_tokens)
+                word = word.replace('##', '')
+                wordwise_attn = np.sum(np.array(curr_attns), axis=0)
+                word_idx += 1
+
+                datawise_attentions['sentence'].append(sent_idx)
+                datawise_attentions['word_idx'].append(word_idx)
+                datawise_attentions['word'].append(word)
+                datawise_attentions['attn'].append(wordwise_attn)
+                datawise_attentions['pathway'].append(pathway)
+
+    datawise_attentions = pd.DataFrame(datawise_attentions)
+    datawise_attentions.to_csv(f'../distilbert_results/yelp_review.pathwise_attns_distilbert_frozen_classifier_{args.complexity}.csv', index=False)
+
+    # with open(f'../distilbert_results/yelp_review.pathwise_attns_distilbert_frozen_classifier_{args.complexity}.json', 'w') as f:
+    #     json.dump(datawise_attentions, f, indent=4)
+
 
 def hook_fn(module, input, output):
     activations[module] = output  # Store layer output
+
+
+def acts2paths(args):
+
+    test_activations = json.load(open(f'../distilbert_results/yelp_NN_activations_frozen_distilbert_{args.complexity}.json'))['hidden']
+
+    # import pdb; pdb.set_trace()
+
+    fa, pathways, fa.n_components, prop_var_exp = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
+
+
+    return fa
+
+
+def get_pathway_prediction(text):
+
+    curr_activations = []
+    with torch.no_grad():
+        inst_data       = get_single_instance(text, tokenizer, args)
+        ids             = inst_data['ids'].to(device, dtype = torch.long)
+        mask            = inst_data['mask'].to(device, dtype = torch.long)
+        output_dict     = model(ids, mask)
+
+        layer_cnt       = 0
+
+        # import pdb; pdb.set_trace()
+                    
+        for layer, activation in activations.items():
+            if layer_cnt in [0, 2]:
+                curr_activations.extend(activation.squeeze().cpu().numpy().tolist())
+            layer_cnt += 1
+        
+
+    curr_pathways = fa.transform([curr_activations])
+
+    # import pdb; pdb.set_trace()
+
+    
+    return curr_pathways[0][args.component]
+    
+
+
+def get_pathway_scores(texts):
+    pathway_scores = []
+    for text in texts:
+        val = get_pathway_prediction(text)
+        pathway_scores.append(val)
+
+    return np.array(pathway_scores)
+
+# def f(x):
+#     tv = torch.tensor([tokenizer.encode(v, padding="max_length", max_length=128, truncation=True) for v in x]).cuda()
+#     attention_mask = (tv != 0).type(torch.int64).cuda()
+#     outputs = model(tv, attention_mask=attention_mask)[0].detach().cpu().numpy()
+#     scores = (np.exp(outputs).T / np.exp(outputs).sum(-1)).T
+#     val = sp.special.logit(scores)
+#     return val
+
 
 
 if __name__ == '__main__':
@@ -367,6 +508,7 @@ if __name__ == '__main__':
     parser.add_argument('--sent_rep', type=str, default='cls')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--mode', type=str, default='predict')
+    parser.add_argument('--component', type=int, default=0, help='Pathway component to analyze')
     args = parser.parse_args()
 
     print(args)
@@ -382,7 +524,8 @@ if __name__ == '__main__':
         args.batch_size = 1
 
 
-    device                                             = torch.device("cuda" if torch.cuda.is_available() else "cpu")                      
+    device                                             = torch.device("cuda" if torch.cuda.is_available() else "cpu")   
+    # device                                             = torch.device("cpu")                   
 
     tokenizer                                          = AutoTokenizer.from_pretrained(args.model_name)
 
@@ -471,8 +614,205 @@ if __name__ == '__main__':
                 test_activations['hidden'].append(tot_activations)
                     
 
-        with open(f'../results/yelp_NN_activations_frozen_distilbert_{args.complexity}.json', 'w') as f:
+        with open(f'../distilbert_results/yelp_NN_activations_frozen_distilbert_{args.complexity}.json', 'w') as f:
             json.dump(test_activations, f, indent=4)
+
+
+    elif args.mode == 'dump_path_attn':
+        
+        model.load_state_dict(torch.load(ckpt_file))
+        model.eval()
+
+        dump_pathwise_attn(test_df, model, testing_loader, tokenizer, args)
+
+
+
+    elif args.mode == 'SHAP-all':
+
+        fa = acts2paths(args)
+
+        model.eval()
+
+        print(f"Fitted FA with {fa.n_components} components")
+
+        labels = ['negative', 'positive']
+        # Explain using SHAP
+
+        masker = shap.maskers.Text(tokenizer=tokenizer)
+
+        word_associations = ddict(list)
+
+        for pnum in range(0, fa.n_components):
+            args.component = pnum    
+            # Now explicitly use the correct Explainer
+            explainer = shap.Explainer(get_pathway_scores, masker=masker)
+            # explainer = shap.Explainer(get_pathway_scores)
+
+            texts = test_df['clean_text'].tolist()
+            for sent_id, text in enumerate(texts):
+                print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
+
+                unmasked_value  = get_pathway_prediction(text)
+                activations     = {}
+                shap_results    = explainer([text])
+
+                # Get the pathway score for the text
+                # import pdb; pdb.set_trace()
+                tokens  =   tokenizer.tokenize(text)
+                tokens  =   ['[CLS]'] + tokens + ['[SEP]']
+                
+                words   = shap_results.data[0]
+                scores  = shap_results.values[0]
+                # import pdb; pdb.set_trace()
+                for word, score, token in zip(words, scores, tokens):
+                    word_associations['sent_id'].append(sent_id)
+                    word_associations['word'].append(word)
+                    word_associations['pathway'].append(pnum)
+                    word_associations['score'].append(score)
+                    word_associations['text'].append(text)
+                    word_associations['tokens'].append(token)
+                    word_associations['base_value'].append(shap_results.base_values[0])
+                    word_associations['unmasked_value'].append(unmasked_value)
+
+        word_associations = pd.DataFrame(word_associations)
+        word_associations.to_csv(f'../distilbert_results/yelp_review.shap_pathway_associations_{args.complexity}.csv', index=False)
+
+
+    elif args.mode == 'SHAP-inspect':
+
+        fa = acts2paths(args)
+
+        model.eval()
+
+        print(f"Fitted FA with {fa.n_components} components")
+
+        labels = ['negative', 'positive']
+        # Explain using SHAP
+
+        masker = shap.maskers.Text(tokenizer=tokenizer)
+
+        word_associations = ddict(list)
+
+        df = pd.read_csv('../data/yelp_review_inspect.csv')
+
+        for pnum in range(0, fa.n_components):
+            args.component = pnum    
+            # Now explicitly use the correct Explainer
+            explainer = shap.Explainer(get_pathway_scores, masker=masker)
+            # explainer = shap.Explainer(get_pathway_scores)
+
+            for idx, row in df.iterrows():
+
+                sent_id = idx
+                text = row['Sample Reviews']
+
+                print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
+
+                unmasked_value  = get_pathway_prediction(text)
+                activations     = {}
+                shap_results    = explainer([text])
+
+                # Get the pathway score for the text
+                # import pdb; pdb.set_trace()
+
+                words   =   shap_results.data[0]
+                scores  =   shap_results.values[0]
+                cnt     =   0
+
+                tokens  =   tokenizer.tokenize(text)
+                tokens  =   ['[CLS]'] + tokens + ['[SEP]']
+
+                # import pdb; pdb.set_trace()
+
+                for word, score, token in zip(words, scores, tokens):
+                    word_associations['sent_id'].append(sent_id)
+                    word_associations['word'].append(word)
+                    word_associations['pathway'].append(pnum)
+                    word_associations['score'].append(score)
+                    word_associations['text'].append(text)
+                    word_associations['tokens'].append(token)
+                    word_associations['base_value'].append(shap_results.base_values[0])
+                    word_associations['unmasked_value'].append(unmasked_value)
+                    word_associations['diff'].append(unmasked_value - shap_results.base_values[0])
+                    word_associations['frac'].append(score /(unmasked_value - shap_results.base_values[0] + eps))
+                    word_associations['position'].append(cnt)
+                    
+                    for col in "Food Item,Overall rating,Overall key words,Food rating,Food key words,Service rating,Service key words,Overall".split(','):
+                        word_associations[col].append(row[col])
+                    
+                    cnt += 1
+
+        word_associations = pd.DataFrame(word_associations)
+        word_associations.to_csv(f'../distilbert_results/yelp_review_inspect.shap_pathway_associations_{args.complexity}.csv', index=False)
+
+
+
+    elif args.mode == 'SHAP-test':
+
+        fa = acts2paths(args)
+
+        model.eval()
+
+        print(f"Fitted FA with {fa.n_components} components")
+
+        labels = ['negative', 'positive']
+        # Explain using SHAP
+
+        masker = shap.maskers.Text(tokenizer=tokenizer)
+
+        word_associations = ddict(list)
+
+        eps = 1e-10
+
+        for pnum in range(0, fa.n_components):
+            args.component = pnum    
+            # Now explicitly use the correct Explainer
+            explainer = shap.Explainer(get_pathway_scores, masker=masker)
+            # explainer = shap.Explainer(get_pathway_scores)
+            texts = ['we love the pizza here', 'we hate the pizza here','best pizza in town', 'worst pizza in town', 'we used to love the pizza here but now we do not', 'we used to hate the pizza here but now we do not', 'we adore the brownies here', 'we abhore the brownies here' ]
+            # outputs = ['positive', 'negative', 'positive', 'negative']
+
+            # texts = test_df['clean_text'].tolist()
+            for sent_id, text in enumerate(texts):
+                print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
+
+                unmasked_value  = get_pathway_prediction(text)
+                activations     = {}
+                shap_results    = explainer([text])
+
+                # Get the pathway score for the text
+                # import pdb; pdb.set_trace()
+
+                words   =   shap_results.data[0]
+                scores  =   shap_results.values[0]
+                cnt     =   0
+
+                tokens  =   tokenizer.tokenize(text)
+                tokens  =   ['[CLS]'] + tokens + ['[SEP]']
+
+                # import pdb; pdb.set_trace()
+
+                for word, score, token in zip(words, scores, tokens):
+                    word_associations['sent_id'].append(sent_id)
+                    word_associations['word'].append(word)
+                    word_associations['pathway'].append(pnum)
+                    word_associations['score'].append(score)
+                    word_associations['text'].append(text)
+                    word_associations['tokens'].append(token)
+                    word_associations['base_value'].append(shap_results.base_values[0])
+                    word_associations['unmasked_value'].append(unmasked_value)
+                    word_associations['diff'].append(unmasked_value - shap_results.base_values[0])
+                    word_associations['frac'].append(score /(unmasked_value - shap_results.base_values[0] + eps))
+                    word_associations['position'].append(cnt)
+                    cnt += 1
+                
+        word_associations = pd.DataFrame(word_associations)
+        word_associations.to_csv(f'../distilbert_results/yelp_review_with_tokens_results.csv')
+        
+
+
+        
+
 
 
         
