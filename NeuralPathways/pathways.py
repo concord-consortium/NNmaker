@@ -52,6 +52,7 @@ def fa_pathways(X, explained_variance_required=0.999):
 
     return fa, pathways, fa.n_components, prop_var_exp
 
+    
 def extract_pathways(**args):
 
     if s.DIMENSIONALITY_REDUCTION == "PCA":
