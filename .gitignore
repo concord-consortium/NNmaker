@@ -139,7 +139,7 @@ venv.bak/
 ## Checkpoints and model bins
 
 NNmodels/ckpts
-
+NNmodels/unused_details
 
 # Spyder project settings
 .spyderproject
