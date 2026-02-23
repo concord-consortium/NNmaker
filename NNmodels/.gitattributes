@@ -1,0 +1,4 @@
+ckpts/yelp_distilbert_frozen_classifier_complex.pt filter=lfs diff=lfs merge=lfs -text
+ckpts/yelp_distilbert_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
+ckpts/yelp_distilbert_trained_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
+ckpts/yelp_glove_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
