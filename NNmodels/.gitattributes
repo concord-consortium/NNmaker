@@ -2,3 +2,6 @@ ckpts/yelp_distilbert_frozen_classifier_complex.pt filter=lfs diff=lfs merge=lfs
 ckpts/yelp_distilbert_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
 ckpts/yelp_distilbert_trained_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
 ckpts/yelp_glove_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_results/old_results/NN_activations_simple.json filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_results/ALL-reviews-gpt_rated-shap_pathway_sampled_associations_simple.csv filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_results/gpt-generated-new-reviews.shap_pathway_associations_simple.csv filter=lfs diff=lfs merge=lfs -text
