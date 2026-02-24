@@ -11,3 +11,5 @@ distilbert_trained_results/synthetic_gpt_reviews_and_labels.csv filter=lfs diff=
 distilbert_trained_results/experiment_config.json filter=lfs diff=lfs merge=lfs -text
 distilbert_trained_results/yelp_test_NN_activations_simple.json filter=lfs diff=lfs merge=lfs -text
 distilbert_trained_results/yelp_test_wordwise_attns_simple.json filter=lfs diff=lfs merge=lfs -text
+distilbert_trained_results/nosigtest_pathway_correlation_both.pdf filter=lfs diff=lfs merge=lfs -text
+distilbert_trained_results/pathway_correlation_both.pdf filter=lfs diff=lfs merge=lfs -text
