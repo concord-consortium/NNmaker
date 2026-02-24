@@ -1,6 +1,7 @@
-distilbert_trained_results/ALL-reviews-gpt_rated-shap_pathway_sampled_associations_simple.csv filter=lfs diff=lfs merge=lfs -text
-distilbert_trained_results/gpt-generated-new-reviews.shap_pathway_associations_simple.csv filter=lfs diff=lfs merge=lfs -text
-distilbert_trained_results/* filter=lfs diff=lfs merge=lfs -text
-NNmodels/distilbert_trained_results/* filter=lfs diff=lfs merge=lfs -text
+NNmodels/ckpts/yelp_distilbert_frozen_classifier_complex.pt filter=lfs diff=lfs merge=lfs -text
+NNmodels/ckpts/yelp_distilbert_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
+NNmodels/ckpts/yelp_distilbert_trained_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
+NNmodels/ckpts/yelp_glove_frozen_classifier_simple.pt filter=lfs diff=lfs merge=lfs -text
 *.csv filter=lfs diff=lfs merge=lfs -text
 *.json filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_results/* filter=lfs diff=lfs merge=lfs -text
