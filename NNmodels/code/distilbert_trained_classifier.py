@@ -34,6 +34,8 @@ from helper import *
 from dataloader import *
 
 import shap
+import warnings
+warnings.simplefilter("ignore", FutureWarning)
 
 ### set seed for reproducibility ###
 
@@ -316,7 +318,7 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
     with open(f'../distilbert_trained_results/yelp_test_wordwise_attns_{args.complexity}.json', 'w') as f:
         json.dump(datawise_attentions, f, indent=4)
 
-
+    new_cols = {}
     for word_idx in range(0, 256):
         attn_arr        = []
         for sent_idx in datawise_attentions:
@@ -325,11 +327,12 @@ def dump_attribute_df(test, model, testing_loader, tokenizer, args):
             else:
                 attn_arr.append(0)
 
-        attribute_df[f'attn_{word_idx}'] = attn_arr
+        # attribute_df[f'attn_{word_idx}'] = attn_arr
+        new_cols[f'attn_{word_idx}'] = attn_arr
 
-    # test_df['y_true'] = y_true
-    # test_df['y_pred'] = y_pred
-
+    new_cols_df                              = pd.DataFrame(new_cols)
+    attribute_df                             = pd.concat([attribute_df, new_cols_df], axis=1)
+    
     attribute_df['is_positive']              = y_true
     attribute_df['predict_positive']         = y_pred
     attribute_df['predict_probability']      = y_pred_probs
@@ -468,7 +471,7 @@ def acts2paths(args):
 
     # import pdb; pdb.set_trace()
 
-    fa, pathways, fa.n_components, prop_var_exp = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
+    fa, pathways, fa.n_components, prop_var_exp, scaler = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
 
     '''
     Alternate calculation of the variance for each of these factors.
@@ -497,7 +500,7 @@ def acts2paths(args):
     var_dataframe = pd.DataFrame(var_dataframe)
     var_dataframe.to_csv(f'../distilbert_trained_results/yelp_test_var_explained_{args.complexity}.csv', index=False)
 
-    return fa
+    return fa, pathways, fa.n_components, prop_var_exp, scaler
 
 def get_pathway_prediction(text):
     curr_activations = []
@@ -517,12 +520,8 @@ def get_pathway_prediction(text):
                 curr_activations.extend(activation.squeeze().cpu().numpy().tolist())
             layer_cnt += 1
         
-
-    curr_pathways = fa.transform([curr_activations])
-
+    curr_pathways = fa.transform(scaler.transform([curr_activations]))
     # import pdb; pdb.set_trace()
-
-    
     return curr_pathways[0][args.component]
     
 
@@ -563,10 +562,10 @@ if __name__ == '__main__':
         args.batch_size = 1
     
 
-    # args_dict   = vars(args)
+    args_dict   = vars(args)
 
-    # with open('../distilbert_trained_results/experiment_config.json', 'w') as f:
-    #     json.dump(args_dict, f, indent=4)        
+    with open('../distilbert_trained_results/experiment_config.json', 'w') as f:
+        json.dump(args_dict, f, indent=4)        
 
     device                                             = torch.device("cuda" if torch.cuda.is_available() else "cpu")   
     # device                                             = torch.device("cpu")                   
@@ -581,7 +580,6 @@ if __name__ == '__main__':
     activations = {}
 
     for name, layer in model.named_children():
-
         if name == 'classifier':
             for name2, layer2 in layer.named_children():
                 layer2.register_forward_hook(hook_fn)
@@ -596,14 +594,15 @@ if __name__ == '__main__':
     
     # Register hooks for all layers
 
-    fa  = acts2paths(args)
+    try:
+        fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
+    except Exception as e:
+        print("Error in FA computation, proceeding without loading FA results. Error details:", e)
+        print('It is posible the activations have not been created. You should run with mode "dump_yelp_act" first' )
 
-    # text_arr = ['we love the pizza here', 'we hate the pizza here','best pizza in town', 'worst pizza in town']
 
-    # text_df = get_textwise_activation(text_arr)
 
     if args.mode == 'train':
-
         for epoch in range(args.epochs):
             print(f"Epoch {epoch+1}")
             train(model, training_loader, loss_function, optimizer, epoch)
@@ -617,18 +616,13 @@ if __name__ == '__main__':
     elif args.mode == 'predict':
 
         model.load_state_dict(torch.load(ckpt_file))
-
         testing_accuracy    = valid(model, testing_loader)
-
         print(f"Testing Accuracy: {testing_accuracy}")
-
         validation_accuracy = valid(model, validation_loader)
-
         print(f"Validation Accuracy: {validation_accuracy}")
         # model.eval()
 
     elif args.mode == 'predict-gpt':
-
         model.load_state_dict(torch.load(ckpt_file))
 
         df = pd.read_csv('../data/synthetic_gpt_reviews.csv')
@@ -649,18 +643,11 @@ if __name__ == '__main__':
             fq, sq, aq = row['food_quality'], row['service_quality'], row['ambience_quality']
             pred_counter_dict[preds[idx]][(fq, sq, aq)] += 1
         
-        
         pprint(pred_counter_dict)
         
-        # test_predictions = predict(model, testing_loader)
-
-        # test_df['predicted_label'] = test_predictions
-
-        # test_df.to_csv(f'../distilbert_trained_results/yelp_test_predictions_{args.complexity}.csv', index=False)
-
 
     ## Dumps the attributes for the YELP test data (in a CSV FILE) and the corresponding attention for each word in the review (word-wise attention)
-    elif args.mode == 'dump_attr':
+    elif args.mode == 'dump_yelp_attr':
 
         model.load_state_dict(torch.load(ckpt_file))
         model.eval()
@@ -670,7 +657,7 @@ if __name__ == '__main__':
 
     ## Dumps the activations for the YELP test data (in a JSON FILE), each entry corresponds to the 780 activations of a single review (768 from DistilBERT + 6 from each hidden layer of the NN classifier)
 
-    elif args.mode == 'dump_act':
+    elif args.mode == 'dump_yelp_act':
 
         model.load_state_dict(torch.load(ckpt_file))
         model.eval()
@@ -704,19 +691,140 @@ if __name__ == '__main__':
             json.dump(test_activations, f, indent=4)
 
 
+    ## Dumps the activations for the synthetic GPT data (in a JSON FILE), each entry corresponds to the 780 activations of a single review (768 from DistilBERT + 6 from each hidden layer of the NN classifier)
+
+    elif args.mode == 'dump_gpt_act':
+
+        model.load_state_dict(torch.load(ckpt_file))
+        model.eval()
+        
+        pred_activations        = {'hidden':[]}
+
+        df                      = pd.read_csv('../data/synthetic_gpt_reviews.csv')
+
+        texts                   = df.review.tolist()        
+        texts                   = [process_text(t) for t in texts]
+
+        prediction_loader, pred_df = load_predict_data(texts, tokenizer, args)
+
+        with torch.no_grad():
+
+            for _, data in enumerate(prediction_loader, 0):
+
+                tot_activations = []
+                ids             = data['ids'].to(device, dtype = torch.long)
+                mask            = data['mask'].to(device, dtype = torch.long)
+                targets         = data['targets'].to(device, dtype = torch.long)
+                output_dict     = model(ids, mask)
+
+                # import pdb; pdb.set_trace()
+                
+                layer_cnt       = 0
+
+                tot_activations.extend(output_dict['hidden_state'].squeeze().cpu().numpy().tolist())
+                
+                for layer, activation in activations.items():
+                    if layer_cnt in [0, 2]:
+                        tot_activations.extend(activation.squeeze().cpu().numpy().tolist())
+                    layer_cnt += 1
+                
+                pred_activations['hidden'].append(tot_activations)
+                    
+
+        with open(f'../distilbert_trained_results/gpt_gen_NN_activations_{args.complexity}.json', 'w') as f:
+            json.dump(pred_activations, f, indent=4)
 
 
-        ### Requires pathwise attention function not sure why is this needed ###
-        ''' 
-        elif args.mode == 'dump_path_attn':
-            
-            model.load_state_dict(torch.load(ckpt_file))
-            model.eval()
+    ### Compute the activations of the pathway activations with the attributes for the YELP test data and compute the correlation between them, dump the results in a CSV file ### 
 
-            dump_pathwise_attn(test_df, model, testing_loader, tokenizer, args)
-        '''
+    elif args.mode == 'yelp_test_pathway_corr':
 
-    elif args.mode == 'SHAP-all':
+        # fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
+
+        attribute_df    = pd.read_csv(f'../distilbert_trained_results/yelp_test_attributes_{args.complexity}.csv')
+        # remove the attention columns
+        attn_cols       = [col for col in attribute_df.columns if 'attn_' in col]
+        attribute_df    = attribute_df.drop(columns=attn_cols)
+
+        pathway_df = ddict(list)
+
+        for idx in range(pathways.shape[0]):
+            for pnum in range(pathways.shape[1]):
+                pathway_df[f'pathway_{pnum}'].append(pathways[idx][pnum])
+        
+        pathway_df = pd.DataFrame(pathway_df)
+        final_df = pd.concat([attribute_df, pathway_df], axis=1)
+
+        # final_df.to_csv(f'../distilbert_trained_results/yelp_review.attributes_pathways_distilbert_trained_classifier_{args.complexity}.csv', index=False)
+
+        attribute_cols = [col for col in final_df.columns if 'is_' in col] + ['predict_probability', 'predict_positive']
+
+        # compute the correlation between the attributes and the pathways
+        corr_dict = ddict(list)
+
+        for attr in attribute_cols:
+            for pnum in range(fa.n_components):
+                corr,sig  = pearsonr(final_df[attr], final_df[f'pathway_{pnum}'])
+                corr_dict['attribute'].append(attr)
+                corr_dict['pathway'].append(pnum)
+                corr_dict['correlation'].append(corr)
+                print(f"Correlation between {attr} and pathway {pnum}: {corr}")
+
+        corr_df = pd.DataFrame(corr_dict)
+        corr_df.to_csv(f'../distilbert_trained_results/yelp_test_attribute_pathways_correlation_{args.complexity}.csv', index=False)
+
+    ### Compute the activations of the pathway activations with the attributes for the generated GPT sythetic  and compute the correlation between them, dump the results in a CSV file ### 
+    elif args.mode == 'gpt_gen_pathway_corr':
+
+        # fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
+        
+        attribute_df     = pd.read_csv(f'../data/synthetic_gpt_reviews_and_labels.csv')
+
+        pred_activations  = np.array(json.load(open(f'../distilbert_trained_results/gpt_gen_NN_activations_{args.complexity}.json'))['hidden'])
+
+        pred_pathways     = fa.transform(scaler.transform(pred_activations))
+
+        pathway_df        = ddict(list)
+
+        for idx in range(pred_pathways.shape[0]):
+            for pnum in range(pred_pathways.shape[1]):
+                pathway_df[f'pathway_{pnum}'].append(pred_pathways[idx][pnum])
+        
+        pathway_df = pd.DataFrame(pathway_df)
+
+        columns = ['food_quality', 'service_quality', 'ambience_quality', 'cuisine', 'rating']
+
+        curr_df      = attribute_df
+
+        # replace the values in the columns with 1 if they are good and 0 if they are bad
+        curr_df      = pd.get_dummies(curr_df, columns=columns)
+
+        print(curr_df.columns)
+
+        attribute_cols = ['food_quality_terrible', 'food_quality_wonderful', 'service_quality_terrible', 'service_quality_wonderful','ambience_quality_terrible', 'ambience_quality_wonderful','cuisine_American', 'cuisine_Italian', 'rating_positive']
+
+        final_df    = pd.concat([curr_df[attribute_cols], pathway_df], axis=1)
+
+        # compute the correlation between the attributes and the pathways
+        corr_dict = ddict(list)
+
+
+        for attr in attribute_cols:
+            for pnum in range(fa.n_components):
+                corr,sig  = pearsonr(final_df[attr], final_df[f'pathway_{pnum}'])
+
+                corr_dict['attribute'].append(attr)
+                corr_dict['pathway'].append(pnum)
+                corr_dict['correlation'].append(corr)
+
+
+                print(f"Correlation between {attr} and pathway {pnum}: {corr}")
+
+        corr_df = pd.DataFrame(corr_dict)
+        corr_df.to_csv(f'../distilbert_trained_results/gpt_gen_attribute_pathways_correlation_{args.complexity}.csv', index=False)
+
+
+    elif args.mode == 'SHAP_all':
 
         fa = acts2paths(args)
 
@@ -767,139 +875,7 @@ if __name__ == '__main__':
         word_associations.to_csv(f'../distilbert_trained_results/ALL-reviews-shap_pathway_associations_{args.complexity}.csv', index=False)
 
 
-    elif args.mode == 'SHAP-inspect':
 
-        fa = acts2paths(args)
-
-        model.eval()
-        eps = 1e-10
-
-        print(f"Fitted FA with {fa.n_components} components")
-
-        labels = ['negative', 'positive']
-        # Explain using SHAP
-
-        masker = shap.maskers.Text(tokenizer=tokenizer)
-
-        word_associations = ddict(list)
-
-        df = pd.read_csv('../data/yelp_review_inspect.csv')
-
-        for pnum in range(0, fa.n_components):
-            args.component = pnum    
-            # Now explicitly use the correct Explainer
-            explainer = shap.Explainer(get_pathway_scores, masker=masker)
-            # explainer = shap.Explainer(get_pathway_scores)
-
-            for idx, row in df.iterrows():
-
-                sent_id = idx
-                text = row['Sample Reviews']
-
-                print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
-
-                unmasked_value  = get_pathway_prediction(text)
-                activations     = {}
-                shap_results    = explainer([text])
-
-                # Get the pathway score for the text
-                # import pdb; pdb.set_trace()
-
-                words   =   shap_results.data[0]
-                scores  =   shap_results.values[0]
-                cnt     =   0
-
-                tokens  =   tokenizer.tokenize(text)
-                tokens  =   ['[CLS]'] + tokens + ['[SEP]']
-
-                # import pdb; pdb.set_trace()
-
-                for word, score, token in zip(words, scores, tokens):
-                    word_associations['sent_id'].append(sent_id)
-                    word_associations['word'].append(word)
-                    word_associations['pathway'].append(pnum)
-                    word_associations['score'].append(score)
-                    word_associations['text'].append(text)
-                    word_associations['tokens'].append(token)
-                    word_associations['base_value'].append(shap_results.base_values[0])
-                    word_associations['unmasked_value'].append(unmasked_value)
-                    word_associations['diff'].append(unmasked_value - shap_results.base_values[0])
-                    word_associations['frac'].append(score /(unmasked_value - shap_results.base_values[0] + eps))
-                    word_associations['position'].append(cnt)
-                    
-                    for col in "Food Item,Overall rating,Overall key words,Food rating,Food key words,Service rating,Service key words,Overall".split(','):
-                        word_associations[col].append(row[col])
-                    
-                    cnt += 1
-
-        word_associations = pd.DataFrame(word_associations)
-        word_associations.to_csv(f'../distilbert_trained_results/inspect-reviews-shap_pathway_associations_{args.complexity}.csv', index=False)
-
-
-    elif args.mode == 'test-corr':
-
-        test_activations = json.load(open(f'../distilbert_trained_results/yelp_NN_activations_trained_distilbert_{args.complexity}.json'))['hidden']
-
-        fa, pathways, fa.n_components, prop_var_exp = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
-
-        attribute_df = pd.read_csv(f'../distilbert_trained_results/yelp_review.attributes_distilbert_trained_classifier_{args.complexity}.csv')
-    
-
-        # remove the attention columns
-        attn_cols = [col for col in attribute_df.columns if 'attn_' in col]
-        attribute_df = attribute_df.drop(columns=attn_cols)
-
-        
-        pathway_df = ddict(list)
-
-        for idx in range(pathways.shape[0]):
-            for pnum in range(pathways.shape[1]):
-                pathway_df[f'pathway_{pnum}'].append(pathways[idx][pnum])
-        
-        pathway_df = pd.DataFrame(pathway_df)
-        final_df = pd.concat([attribute_df, pathway_df], axis=1)
-
-        # final_df.to_csv(f'../distilbert_trained_results/yelp_review.attributes_pathways_distilbert_trained_classifier_{args.complexity}.csv', index=False)
-
-        attribute_cols = [col for col in final_df.columns if 'is_' in col] + ['predict_probability', 'predict_positive']
-
-        # compute the correlation between the attributes and the pathways
-
-        corr_dict = ddict(list)
-
-
-        for attr in attribute_cols:
-            for pnum in range(fa.n_components):
-                corr,sig  = pearsonr(final_df[attr], final_df[f'pathway_{pnum}'])
-
-                corr_dict['attribute'].append(attr)
-                corr_dict['pathway'].append(pnum)
-                corr_dict['correlation'].append(corr)
-
-
-                print(f"Correlation between {attr} and pathway {pnum}: {corr}")
-
-        corr_df = pd.DataFrame(corr_dict)
-        corr_df.to_csv(f'../distilbert_trained_results/yelp_review.attribute_pathway_correlation_distilbert_trained_classifier_{args.complexity}.csv', index=False)
-
-
-    elif args.mode == 'pred-gen':
-
-        model.eval()
-
-        df = pd.read_csv('../data/gpt-generated-reviews.csv')
-
-        texts = df.review.tolist()
-
-        model.load_state_dict(torch.load(ckpt_file))
-
-        prediction_loader, pred_df = load_predict_data(texts, tokenizer, args)
-
-        predictions = predict(model, prediction_loader)
-
-        df['predicted_sentiment'] = ['positive' if pred ==1 else 'negative' for pred in predictions]
-        df.to_csv(f'../distilbert_trained_results/gpt_generated_reviews.predictions_distilbert_trained_classifier_{args.complexity}.csv', index=False)
-        
 
     elif args.mode == 'SHAP-gen':
 

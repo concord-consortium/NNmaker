@@ -159,13 +159,6 @@ def get_pathway_scores(texts):
 
     return np.array(pathway_scores)
 
-# def f(x):
-#     tv = torch.tensor([tokenizer.encode(v, padding="max_length", max_length=128, truncation=True) for v in x]).cuda()
-#     attention_mask = (tv != 0).type(torch.int64).cuda()
-#     outputs = model(tv, attention_mask=attention_mask)[0].detach().cpu().numpy()
-#     scores = (np.exp(outputs).T / np.exp(outputs).sum(-1)).T
-#     val = sp.special.logit(scores)
-#     return val
 
 
 def get_textwise_activation(texts):

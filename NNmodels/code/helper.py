@@ -23,7 +23,6 @@ from sklearn.metrics import cohen_kappa_score
 from sklearn.preprocessing import StandardScaler
 
 
-
 import torch
 
 
@@ -106,4 +105,4 @@ def fa_pathways(X, explained_variance_required=0.999):
     var_exp = np.sum(fa_loadings ** 2, axis=0)
     prop_var_exp = var_exp / total_var
 
-    return fa, pathways, fa.n_components, prop_var_exp
+    return fa, pathways, fa.n_components, prop_var_exp, scaler
