@@ -92,7 +92,7 @@ def acts2paths(args):
 
     # import pdb; pdb.set_trace()
 
-    fa, pathways, fa.n_components, prop_var_exp = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
+    fa, pathways, fa.n_components, prop_var_exp, scaler = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
 
     '''
     Alternate calculation of the variance for each of these factors.
@@ -121,7 +121,7 @@ def acts2paths(args):
     var_dataframe = pd.DataFrame(var_dataframe)
     var_dataframe.to_csv(f'../distilbert_trained_results/yelp_test_var_explained_{args.complexity}.csv', index=False)
 
-    return fa
+    return fa, pathways, fa.n_components, prop_var_exp, scaler
 
 def get_pathway_prediction(text):
     curr_activations = []
