@@ -16,31 +16,12 @@ Prep data and model results (see the list below)
 | Code | Code for generating synthetic data using GPT | code/gen_synth_data.py|
 | Code | Code for training and predicting using distilbert model | code/distilbert_trained_classifier.py|
 | Code | Library code for producing activations using the saved distilbert model |  code/distilbert_trained_library.py|
-
-| Code | Library code for producing activations using the saved distilbert model |  code/distilbert_trained_library.py|
-
-
-- Training data ()
-- Testing data  (Test split of the the Yelp Data and the synthetic dataset we created using ChatGPT)
-- Toy datasets with pre-labeled attributes 
-
-Positive/negative: food quality: positive/negative (0/1 or -1/1), service quality:  positive/negative, environment positive/negative, 
-Variation: Cuisine, Location,   , )
-The LLM prompt used to generate each of the toy datasets
-Model
-Model architecture description for documentation
-The code for training the model (somewhat deterministic)
-Model checkpoints
-Neuron activation and outputs for all cases 
-8 pathways
-pathway_loadings.csv 
-attribute_alignment.json (“food quality”, “food service”)  
-
-For each case
-hidden layer neuron activation (yelp_NN_activations_simple.json)
-Token value for each pathway
-Token importance, token influence on the pathway, correlation between the token and the pathway
-
-Ritam’s python code for producing visualizations
-
-
+| --- | --- | --- |
+| Results | Activations of the trained distlilbert model on the Yelp train split | distilbert_trained_results/yelp_train_NN_activations_simple.json|
+| Results | Activations of the trained distlilbert model on the Yelp dev split | distilbert_trained_results/yelp_dev_NN_activations_simple.json|
+| Results | Activations of the trained distlilbert model on the Yelp test split | distilbert_trained_results/yelp_test_NN_activations_simple.json|
+| Results | Activations of the trained distlilbert model on the synthetic GPT data | distilbert_trained_results/gpt_gen_NN_activations_simple.json|
+| Results | Variance explained by each pathway loading when we compute the pathways using the dumped dev activations | distilbert_trained_results/yelp_dev_var_explained_simple.csv|
+| Results | Variance explained by each pathway loading when we compute the pathways using the dumped test activations | distilbert_trained_results/yelp_test_var_explained_simple.csv|
+| Results | Influence of each pathway in terms of coefficients of the logistic regression (pathways obtained from the dev activations) |distilbert_trained_results/pathway_importance_simple_dev.csv|
+| Results | Influence of each pathway in terms of coefficients of the logistic regression (pathways obtained from the test activations) |distilbert_trained_results/pathway_importance_simple_test.csv|

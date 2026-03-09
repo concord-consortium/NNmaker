@@ -110,13 +110,9 @@ def get_pathway_prediction(text):
         layer_cnt       = 0
 
         # import pdb; pdb.set_trace()
-        curr_activations.extend(output_dict['hidden_state'].squeeze().cpu().numpy().tolist())                    
-
-        for layer, activation in activations.items():
-            if layer_cnt in [0, 2]:
-                curr_activations.extend(activation.squeeze().cpu().numpy().tolist())
-            layer_cnt += 1
-        
+        curr_activations.extend(output_dict['hidden_state'].squeeze().cpu().numpy().tolist())
+        curr_activations.extend(activations["classifier.linear0"].squeeze(0).cpu().numpy().tolist())    # 6 or 64
+        curr_activations.extend(activations["classifier.linear2"].squeeze(0).cpu().numpy().tolist())    # 6 or 64
 
     curr_pathways = fa.transform(scaler.transform([curr_activations]))
 
@@ -279,11 +275,15 @@ model.eval()
 
 activations = {}
 
-for name, layer in model.named_children():
 
-    if name == 'classifier':
-        for name2, layer2 in layer.named_children():
-            layer2.register_forward_hook(hook_fn)
+def make_hook(name):
+    def hook(module, inp, out):
+        activations[name] = out.detach()
+    return hook
 
+
+
+model.classifier[0].register_forward_hook(make_hook("classifier.linear0"))
+model.classifier[2].register_forward_hook(make_hook("classifier.linear2"))
 
 fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)

@@ -1272,7 +1272,6 @@ if __name__ == '__main__':
 
         dump_gpt_activations(model, ckpt_file, args)
 
-
     ### Compute the associations of the pathway activations with the attributes for the YELP test data and compute the correlation between them, dump the results in a CSV file ### 
 
     elif args.mode == 'yelp_test_pathway_corr':
@@ -1378,10 +1377,15 @@ if __name__ == '__main__':
         SHAP_gpt_gen()
 
     ### Compute the logistic regression coefficients to get the importance of each pathway and dump the results in a CSV file ### 
-
+    '''
+    One of the simplest options to get a feeling for the "influence" of a given parameter in a linear classification model (logistic being one of those), is to consider the magnitude of its coefficient times the standard deviation of the corresponding parameter in the data.
+    '''
     elif args.mode == 'do_lr':    
         get_lr_coefficients()
-            
+
+    #### Additional analysis results which are not included in the main paper but are in the supplementary material ####
+
+
     elif args.mode == 'both-corr':
         get_dataset_correlations()
 
