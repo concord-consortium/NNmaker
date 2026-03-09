@@ -88,38 +88,14 @@ def hook_fn(module, input, output):
 
 def acts2paths(args):
 
-    test_activations = json.load(open(f'../distilbert_trained_results/yelp_test_NN_activations_{args.complexity}.json'))['hidden']
+    if args.fa_mode == 'test':
+        test_activations = json.load(open(f'../distilbert_trained_results/yelp_test_NN_activations_{args.complexity}.json'))['hidden']
+    else:
+        test_activations = json.load(open(f'../distilbert_trained_results/yelp_train_NN_activations_{args.complexity}.json'))['hidden']
 
     # import pdb; pdb.set_trace()
 
     fa, pathways, fa.n_components, prop_var_exp, scaler = fa_pathways(np.array(test_activations), explained_variance_required=0.9)
-
-    '''
-    Alternate calculation of the variance for each of these factors.
-
-    # loadings = fa.components_
-
-    # var_per_factor = (loadings ** 2).sum(axis=1)   # shape (8,)
-
-    # # (A) Proportion of *common* variance explained (factors only)
-    # prop_common = var_per_factor / var_per_factor.sum()
-
-    # # (B) Proportion of *total* variance (factors + noise)
-    # noise_var = fa.noise_variance_                 # shape (780,)
-    # total_variance = var_per_factor.sum() + noise_var.sum()
-    # prop_total = var_per_factor / total_variance
-
-    # # import pdb; pdb.set_trace()
-    '''
-
-    var_dataframe = ddict(list)
-
-    for idx, var in enumerate(prop_var_exp):
-        var_dataframe['pathway'].append(idx)
-        var_dataframe['proportion_variance_explained'].append(var)
-
-    var_dataframe = pd.DataFrame(var_dataframe)
-    var_dataframe.to_csv(f'../distilbert_trained_results/yelp_test_var_explained_{args.complexity}.csv', index=False)
 
     return fa, pathways, fa.n_components, prop_var_exp, scaler
 
@@ -142,9 +118,7 @@ def get_pathway_prediction(text):
             layer_cnt += 1
         
 
-    curr_pathways = fa.transform([curr_activations])
-
-    # import pdb; pdb.set_trace()
+    curr_pathways = fa.transform(scaler.transform([curr_activations]))
 
     
     return curr_pathways[0][args.component]
@@ -312,4 +286,4 @@ for name, layer in model.named_children():
             layer2.register_forward_hook(hook_fn)
 
 
-fa                                                 = acts2paths(args)
+fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)

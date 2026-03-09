@@ -89,7 +89,7 @@ def load_predict_data(texts, tokenizer, args):
 
 
 def get_single_instance(text, tokenizer, args):
-    max_len = 512
+    max_len = args.max_len
 
     inputs = tokenizer.encode_plus(
             text,
