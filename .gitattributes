@@ -11,3 +11,6 @@ NNmodels/distilbert_trained_correlations/yelp_test_shap_pathway_associations_dev
 NNmodels/distilbert_trained_correlations/yelp_test_shap_pathway_associations_test_fa_simple.csv filter=lfs diff=lfs merge=lfs -text
 NNmodels/distilbert_trained_correlations/gpt_gen_attribute_pathways_correlation_dev_fa_simple.csv filter=lfs diff=lfs merge=lfs -text
 NNmodels/distilbert_trained_correlations/gpt_gen_attribute_pathways_correlation_test_fa_simple.csv filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_correlations/pathway_quality_correlation_dev_both.csv filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_correlations/pathway_quality_correlation_test_both.csv filter=lfs diff=lfs merge=lfs -text
+NNmodels/distilbert_trained_correlations/*.json filter=lfs diff=lfs merge=lfs -text
