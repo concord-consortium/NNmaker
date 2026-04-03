@@ -81,14 +81,17 @@ def load_reviews():
                     f"Existing text: {reviews_by_id[rid]['text'][:80]!r}... "
                     f"New text: {text[:80]!r}..."
                 )
-            # Duplicate text — just record this source
-            reviews_by_id[rid]["sources"][source_name] = idx
+            # Duplicate text — record this source index
+            if source_name in reviews_by_id[rid]["sources"]:
+                reviews_by_id[rid]["sources"][source_name].append(idx)
+            else:
+                reviews_by_id[rid]["sources"][source_name] = [idx]
             duplicate_count += 1
         else:
             entry = {
                 "source": source_name,
                 "source_index": idx,
-                "sources": {source_name: idx},
+                "sources": {source_name: [idx]},
                 "text": text,
                 "id": rid,
                 "target": target,
@@ -275,7 +278,7 @@ def compute_all_pathway_data(reviews, activations, fa_fits_config):
                 # Skip if already scored under this FA fit (duplicate review)
                 if "pathway_scores" in review and fit_name in review["pathway_scores"]:
                     continue
-                source_idx = review["sources"][source_name]
+                source_idx = review["sources"][source_name][0]
 
                 if "pathway_scores" not in review:
                     review["pathway_scores"] = {}
@@ -288,6 +291,98 @@ def compute_all_pathway_data(reviews, activations, fa_fits_config):
                 review["pathway_variance_fractions"][fit_name] = [round(f, 4) for f in var_fracs]
 
     return fa_models
+
+
+def join_subword_tokens(group):
+    """Join ## subword tokens within a single (sent_id, pathway) group.
+    Returns a list of {"word": str, "score": float} dicts.
+    """
+    words = []
+    curr_word = None
+    curr_score = 0.0
+
+    for _, row in group.iterrows():
+        token = row["tokens"]
+        if token.startswith("##"):
+            curr_word += token[2:]
+            curr_score += row["score"]
+        else:
+            if curr_word is not None:
+                words.append({"word": curr_word, "score": curr_score})
+            curr_word = token
+            curr_score = row["score"]
+
+    if curr_word is not None:
+        words.append({"word": curr_word, "score": curr_score})
+
+    return words
+
+
+def load_shap_data(reviews):
+    """Load SHAP word-level data from all SHAP CSVs.
+    Returns a dict keyed by (review_id, fa_fit_name) -> {base_values, unmasked_values, words}.
+    """
+    shap_data = {}
+
+    for csv_path, review_set, fa_fit_name in SHAP_SOURCES:
+        print(f"Loading SHAP: {csv_path}...")
+        shap_df = pd.read_csv(csv_path)
+        sent_ids = sorted(shap_df["sent_id"].unique())
+        pathways = sorted(shap_df["pathway"].unique())
+        n_pathways = len(pathways)
+        print(f"  {len(sent_ids)} reviews, {n_pathways} pathways")
+
+        # Build a lookup from source_index -> review.
+        # sources[review_set] is a list of indices (to handle within-source duplicates).
+        source_index_to_review = {}
+        for r in reviews:
+            if review_set in r["sources"]:
+                for idx in r["sources"][review_set]:
+                    source_index_to_review[idx] = r
+
+        for sent_id in sent_ids:
+            review = source_index_to_review[sent_id]
+            rid = review["id"]
+
+            sent_df = shap_df[shap_df["sent_id"] == sent_id]
+
+            base_values = []
+            unmasked_values = []
+            for p in pathways:
+                p_row = sent_df[sent_df["pathway"] == p].iloc[0]
+                base_values.append(round(float(p_row["base_value"]), 6))
+                unmasked_values.append(round(float(p_row["unmasked_value"]), 6))
+
+            # Join subword tokens per pathway
+            pathway_word_lists = {}
+            for p in pathways:
+                p_df = sent_df[sent_df["pathway"] == p]
+                pathway_word_lists[p] = join_subword_tokens(p_df)
+
+            # Use pathway 0's word list as canonical word order
+            canonical_words = [w["word"] for w in pathway_word_lists[pathways[0]]]
+            n_words = len(canonical_words)
+
+            words = []
+            for i in range(n_words):
+                scores = []
+                for p in pathways:
+                    scores.append(round(float(pathway_word_lists[p][i]["score"]), 6))
+                words.append({"word": canonical_words[i], "scores": scores})
+
+            shap_data[(rid, fa_fit_name)] = {
+                "base_values": base_values,
+                "unmasked_values": unmasked_values,
+                "words": words,
+            }
+
+            if sent_id % 500 == 0:
+                print(f"  Processed {sent_id}...", end="\r")
+
+        print(f"  Done. {len(sent_ids)} reviews parsed.")
+
+    print(f"Total SHAP entries: {len(shap_data)}")
+    return shap_data
 
 
 if __name__ == "__main__":
@@ -312,3 +407,11 @@ if __name__ == "__main__":
     for fit_name in fa_models:
         print(f"  {fit_name}: scores={sample['pathway_scores'][fit_name][:3]}..., "
               f"r2={sample['reconstruction_r2'][fit_name]}")
+
+    shap_data = load_shap_data(reviews)
+
+    # Print summary of SHAP data by FA fit
+    from collections import Counter
+    fa_counts = Counter(fa_name for (_, fa_name) in shap_data.keys())
+    for fa_name, count in sorted(fa_counts.items()):
+        print(f"  SHAP for FA fit '{fa_name}': {count} reviews")
