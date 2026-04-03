@@ -44,7 +44,7 @@ A single JSON file loaded on startup. Contains everything the browser needs for 
   "reviews": [
     {
       "id": "a3f7c2...",
-      "sources": {"test": 42, "train": 5},
+      "sources": {"test": [42], "train": [5]},
       "text": "What a cute little place! ...",
       "target": 1,
       "target_label": "positive",
