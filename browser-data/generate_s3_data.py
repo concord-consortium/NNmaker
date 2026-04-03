@@ -161,9 +161,154 @@ def load_reviews():
     return reviews
 
 
+def load_activations():
+    """Load activation vectors for all review sets.
+    Returns a dict keyed by review set name, each value is a numpy array
+    of shape (n_reviews, 780).
+    """
+    activations = {}
+
+    print("Loading activations...")
+    for name, path in [
+        ("train", "../NNmodels/distilbert_trained_results/yelp_train_NN_activations_simple.json"),
+        ("test",  "../NNmodels/distilbert_trained_results/yelp_test_NN_activations_simple.json"),
+        ("dev",   "../NNmodels/distilbert_trained_results/yelp_dev_NN_activations_simple.json"),
+        ("synthetic-gpt", "../NNmodels/distilbert_trained_results/gpt_gen_NN_activations_simple.json"),
+    ]:
+        data = json.load(open(path))
+        activations[name] = np.array(data["hidden"])
+        print(f"  {name}: {activations[name].shape}")
+
+    return activations
+
+
+def fit_fa(activations, fa_config):
+    """Fit StandardScaler + Factor Analysis on one split's activations.
+    Returns (scaler, fa_model, n_pathways, explained_variance_total,
+    explained_variance_per_pathway).
+    """
+    source = fa_config["activation_key"]
+    seed = fa_config["random_state"]
+    acts = activations[source]
+
+    scaler = StandardScaler()
+    scaled = scaler.fit_transform(acts)
+
+    # Incrementally add pathways until 90% variance is explained
+    k = 0
+    exp_var = 0.0
+    while exp_var < EXPLAINED_VARIANCE_TARGET and k < scaled.shape[1]:
+        k += 1
+        fa_k = FactorAnalysis(n_components=k, random_state=seed).fit(scaled)
+        loadings = fa_k.components_.T
+        total_var = scaled.var(axis=0).sum()
+        var_per = np.sum(loadings ** 2, axis=0)
+        prop_var = var_per / total_var
+        exp_var = float(np.sum(prop_var))
+
+        if prop_var[-1] == 0:
+            k -= 1
+            break
+
+    # Final fit
+    fa = FactorAnalysis(n_components=k, random_state=seed)
+    fa.fit(scaled)
+
+    final_loadings = fa.components_.T
+    final_var_per = np.sum(final_loadings ** 2, axis=0)
+    final_prop_var = final_var_per / total_var
+
+    return scaler, fa, k, float(np.sum(final_prop_var)), final_prop_var.tolist()
+
+
+def compute_review_metrics(fa, original_scaled, scores):
+    """Compute reconstruction R² and per-pathway variance fractions for one review."""
+    reconstructed = scores @ fa.components_ + fa.mean_
+    residual_var = np.mean((original_scaled - reconstructed) ** 2)
+    total_var = np.var(original_scaled)
+    r2 = float(1 - residual_var / total_var)
+
+    n_pathways = scores.shape[0]
+    contributions = scores[:, np.newaxis] * fa.components_
+    contribution_variances = np.var(contributions, axis=1)
+    total_contribution_var = np.sum(contribution_variances)
+    if total_contribution_var > 0:
+        pathway_variance_fractions = (contribution_variances / total_contribution_var).tolist()
+    else:
+        pathway_variance_fractions = [0.0] * n_pathways
+
+    return r2, pathway_variance_fractions
+
+
+def compute_all_pathway_data(reviews, activations, fa_fits_config):
+    """For each FA fit, compute pathway scores, R², and variance fractions for all reviews.
+    Mutates reviews in place, adding pathway_scores, reconstruction_r2,
+    and pathway_variance_fractions dicts keyed by FA fit name.
+    Returns fa_models dict with fitted model info for the index metadata.
+    """
+    fa_models = {}
+
+    for fit_name, config in fa_fits_config.items():
+        print(f"Fitting FA: {fit_name}...")
+        scaler, fa, n_pathways, exp_var_total, exp_var_per = fit_fa(activations, config)
+        print(f"  {n_pathways} pathways, explained variance = {exp_var_total:.4f}")
+
+        fa_models[fit_name] = {
+            "source_split": config["activation_key"],
+            "n_pathways": n_pathways,
+            "explained_variance_total": round(exp_var_total, 6),
+            "explained_variance_per_pathway": [round(v, 6) for v in exp_var_per],
+            "loadings": fa.components_.tolist(),
+            "noise_variance": fa.noise_variance_.tolist(),
+            "scaler_mean": scaler.mean_.tolist(),
+            "scaler_scale": scaler.scale_.tolist(),
+        }
+
+        # Standardize and project all review sets
+        for source_name, acts in activations.items():
+            scaled = scaler.transform(acts)
+            scores = fa.transform(scaled)
+
+            for review in reviews:
+                if source_name not in review["sources"]:
+                    continue
+                # Skip if already scored under this FA fit (duplicate review)
+                if "pathway_scores" in review and fit_name in review["pathway_scores"]:
+                    continue
+                source_idx = review["sources"][source_name]
+
+                if "pathway_scores" not in review:
+                    review["pathway_scores"] = {}
+                    review["reconstruction_r2"] = {}
+                    review["pathway_variance_fractions"] = {}
+
+                r2, var_fracs = compute_review_metrics(fa, scaled[source_idx], scores[source_idx])
+                review["pathway_scores"][fit_name] = [round(float(s), 6) for s in scores[source_idx]]
+                review["reconstruction_r2"][fit_name] = round(r2, 4)
+                review["pathway_variance_fractions"][fit_name] = [round(f, 4) for f in var_fracs]
+
+    return fa_models
+
+
 if __name__ == "__main__":
     reviews = load_reviews()
-    print(f"Loaded {len(reviews)} unique reviews")
-    for source in ["train", "dev", "test", "synthetic-gpt"]:
-        count = sum(1 for r in reviews if source in r["sources"])
-        print(f"  {source}: {count}")
+    activations = load_activations()
+
+    # Verify activation counts match review counts
+    expected = {"train": 2700, "dev": 300, "test": 3000, "synthetic-gpt": 432}
+    for source, count in expected.items():
+        assert activations[source].shape[0] == count, \
+            f"{source} activations ({activations[source].shape[0]}) != expected ({count})"
+
+    fa_models = compute_all_pathway_data(reviews, activations, FA_FITS)
+
+    for name, info in fa_models.items():
+        print(f"FA fit '{name}': {info['n_pathways']} pathways, "
+              f"explained variance = {info['explained_variance_total']:.4f}")
+
+    # Spot-check: print one review's pathway data
+    sample = reviews[0]
+    print(f"\nSample review (source={sample['source']}, id={sample['id']}):")
+    for fit_name in fa_models:
+        print(f"  {fit_name}: scores={sample['pathway_scores'][fit_name][:3]}..., "
+              f"r2={sample['reconstruction_r2'][fit_name]}")
