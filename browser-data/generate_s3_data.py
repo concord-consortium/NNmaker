@@ -7,10 +7,13 @@ detail files for activations and SHAP word-level data.
 Usage:
     cd browser-data && conda run -n nnmaker python generate_s3_data.py
 
-Output:
-    s3-dist/index.json
-    s3-dist/activations/{bucket}.json
-    s3-dist/shap/{fa-fit-name}/{bucket}.json
+Output layout:
+    s3-dist/
+      index.json                    — all reviews with pathway scores per FA fit
+      activations/{bucket}.json     — 780-dim activation vectors, ~256 files
+      shap/{fa-fit}/{bucket}.json   — per-word SHAP scores, ~440 files
+
+See docs/superpowers/specs/2026-04-03-s3-review-database-design.md for the full spec.
 """
 
 import hashlib
