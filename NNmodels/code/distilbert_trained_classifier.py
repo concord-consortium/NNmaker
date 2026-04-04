@@ -476,10 +476,11 @@ def acts2paths(args):
     if args.fa_mode == 'test':
         load_activations = json.load(open(f'../distilbert_trained_results/yelp_test_NN_activations_{args.complexity}.json'))['hidden']
     elif args.fa_mode == 'dev':
-        load_activations = json.load(open(f'../distilbert_trained_results/yelp_dev_NN_activations_{args.complexity}.json'))['hidden']
-    
-    # import pdb; pdb.set_trace()
+        dev_activations = json.load(open(f'../distilbert_trained_results/yelp_dev_NN_activations_{args.complexity}.json'))['hidden']
+        train_activations = json.load(open(f'../distilbert_trained_results/yelp_train_NN_activations_{args.complexity}.json'))['hidden']
+        load_activations = dev_activations + train_activations
 
+    print(f'Size of the activation dataset: {len(load_activations)} for FA mode: {args.fa_mode}')
     fa, pathways, fa.n_components, prop_var_exp, scaler = fa_pathways(np.array(load_activations), explained_variance_required=0.9)
 
     '''
@@ -575,7 +576,7 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
     model.load_state_dict(torch.load(ckpt_file))
     model.eval()
     
-    test_activations        = {'hidden':[], 'targets': []}
+    test_activations        = {'hidden':[], 'targets': [], 'text': []}
 
     with torch.no_grad():
         for _, data in enumerate(testing_loader, 0):
@@ -602,7 +603,7 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
     print("Dumped test activations, now dumping dev activations")
 
 
-    dev_activations        = {'hidden':[], 'targets': []}
+    dev_activations        = {'hidden':[], 'targets': [], 'text': []}
 
     with torch.no_grad():
         for _, data in enumerate(validation_loader, 0):
@@ -612,8 +613,6 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
             mask            = data['mask'].to(device, dtype = torch.long)
             targets         = data['targets'].to(device, dtype = torch.long)
             output_dict     = model(ids, mask)
-
-            
             
             layer_cnt       = 0
 
@@ -632,7 +631,7 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
     
     print("Dumped dev activations, now dumping train activations")
 
-    train_activations        = {'hidden':[], 'targets': []}
+    train_activations        = {'hidden':[], 'targets': [], 'text': []}
 
     with torch.no_grad():
         for _, data in enumerate(training_loader, 0):
@@ -643,8 +642,6 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
             targets         = data['targets'].to(device, dtype = torch.long)
             output_dict     = model(ids, mask)
 
-            
-            
             layer_cnt       = 0
 
             tot_activations.extend(output_dict['hidden_state'].squeeze().cpu().numpy().tolist())
@@ -727,11 +724,33 @@ def get_lr_coefficients():
     
     y_pred                   = lr_model.predict(X_test)
 
+    ### modify the X_test to ensure the pathway values apart from the first are 0's
     print("Accuracy:", accuracy_score(y_test, y_pred))
     print(classification_report(y_test, y_pred))
     # Coefficients
     print("Intercept:", lr_model.intercept_)
     print("Coefficients:", lr_model.coef_)
+
+    # copy X_test into new_X_test
+
+    new_X_test = X_test.copy()
+
+    new_X_test[:, 1:]  =0
+    y_pred2                   = lr_model.predict(new_X_test)
+
+    for idx in range(0, len(X_test)):
+        yt, yp, yp2, = y_test[idx], y_pred[idx], y_pred2[idx]
+        if yt == yp and yp != yp2:
+            print("--------------------------------------------------------------------------------")
+            print(test_df.iloc[idx]['text'])
+            print(f'Correct value: {yt}, All pathways predicted: {yp}, Pathway 1 only predicted: {yp2}, All pathway activations: {X_test[idx]}')
+            print("--------------------------------------------------------------------------------")
+
+
+
+    ### modify the X_test to ensure the pathway values apart from the first are 0's
+    print("Accuracy:", accuracy_score(y_test, y_pred))
+    print(classification_report(y_test, y_pred))
 
     beta       = lr_model.coef_[0]
     importance = np.abs(beta)
@@ -741,7 +760,6 @@ def get_lr_coefficients():
         print(f"Pathway {idx}: {imp:.2f}%")
 
     print("Now calculating importance without standardization")
-    # 
     importance_df = pd.DataFrame({'Pathway': [f'{i}' for i in range(len(importance))], 'Importance': importance})    
     importance_df.to_csv(f'../distilbert_trained_results/pathway_importance_{args.complexity}_{args.fa_mode}.csv', index=False)
 
@@ -1131,6 +1149,143 @@ def compare_correlations():
 
 
 
+def obtain_gpt_salient_examples():
+
+    attribute_df      = pd.read_csv(f'../data/synthetic_gpt_reviews_and_labels.csv')
+
+    pred_activations  = np.array(json.load(open(f'../distilbert_trained_results/gpt_gen_NN_activations_{args.complexity}.json'))['hidden'])
+
+    pred_pathways     = fa.transform(scaler.transform(pred_activations))
+
+    pathway_dict      = ddict(list)
+
+    # food_quality,service_quality,ambience_quality,cuisine,city_location,rating
+
+    for idx in range(pred_pathways.shape[0]):
+        pathway_dict['review'].append(attribute_df.review[idx])
+        pathway_dict['food_quality'].append(attribute_df.food_quality[idx])
+        pathway_dict['service_quality'].append(attribute_df.service_quality[idx])
+        pathway_dict['ambience_quality'].append(attribute_df.ambience_quality[idx])
+        pathway_dict['rating'].append(attribute_df.rating[idx])
+
+        for pnum in range(pred_pathways.shape[1]):
+            pathway_dict[f'pathway_{pnum}'].append(pred_pathways[idx][pnum])
+    
+    pathway_df = pd.DataFrame(pathway_dict)
+
+    ### for each pathway_num get the top 3 reviews that have the highest value for that pathway and the bottom 3 reviews that have the lowest value for that pathway ### 
+
+    outfile = open(f'../distilbert_trained_results/gpt_gen_pathway_extremes_examples_{args.fa_mode}_fa_{args.complexity}.txt', 'w')
+
+
+    for pnum in range(pred_pathways.shape[1]):
+        curr_df = pathway_df.sort_values(by=f'pathway_{pnum}', ascending=False)
+        # top_reviews = curr_df.head(3)['review'].tolist()
+        # bottom_reviews = curr_df.tail(3)['review'].tolist()
+
+        outfile.write(f"Pathway {pnum}:\n")
+        outfile.write("\nTop Reviews:\n")
+
+        for idx, row in curr_df.head(3).iterrows():
+            outfile.write(f"Pathway Score: {row[f'pathway_{pnum}']}\n")
+            outfile.write(f"Review: {row['review']}\n\n")
+            outfile.write(f"Food Quality: {row['food_quality']}, Service Quality: {row['service_quality']}, Ambience Quality: {row['ambience_quality']}, Rating: {row['rating']}\n")
+            outfile.write("\n")
+
+
+        outfile.write("\nBottom Reviews:\n")
+
+        for idx, row in curr_df.tail(3).iterrows():
+            outfile.write(f"Pathway Score: {row[f'pathway_{pnum}']}\n")
+            outfile.write(f"Review: {row['review']}\n\n")
+            outfile.write(f"Food Quality: {row['food_quality']}, Service Quality: {row['service_quality']}, Ambience Quality: {row['ambience_quality']}, Rating: {row['rating']}\n")
+            outfile.write("\n")
+        
+        outfile.write("\n\n")
+        outfile.write("------------------------------------------------------------------------------------------------------------------------------------------\n")
+        outfile.flush()
+
+    outfile.close()
+
+
+
+def obtain_yelp_test_salient_examples():
+
+    curr_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
+
+    pathway_dict = ddict(list)
+
+    curr_df['food_quality'] = curr_df['food_quality'].replace({1: 'wonderful', 0: 'neutral', -1:'terrible'})
+    curr_df['service_quality'] = curr_df['service_quality'].replace({1: 'wonderful', 0: 'neutral', -1:'terrible'})
+    curr_df['ambience_quality'] = curr_df['ambience_quality'].replace({1: 'wonderful', 0: 'neutral', -1:'terrible'})
+
+    for idx, row in curr_df.iterrows():
+        text = curr_df.review[idx]
+        processed_text = process_text(text)
+
+        pathway_dict['review'].append(text)
+        pathway_dict['food_quality'].append(row['food_quality'])
+        pathway_dict['service_quality'].append(row['service_quality'])
+        pathway_dict['ambience_quality'].append(row['ambience_quality'])
+        pathway_dict['rating'].append(row['rating'])
+
+        for pnum in range(0, fa.n_components):
+            args.component = pnum    
+            pathway_scores = get_pathway_scores([processed_text])
+            pathway_dict[f'pathway_{pnum}'].append(pathway_scores[0])
+            
+    
+    pathway_df = pd.DataFrame(pathway_dict)
+
+    ### for each pathway_num get the top 3 reviews that have the highest value for that pathway and the bottom 3 reviews that have the lowest value for that pathway ### 
+
+    outfile = open(f'../distilbert_trained_results/yelp_test_pathway_extremes_examples_{args.fa_mode}_fa_{args.complexity}.txt', 'w')
+
+
+    for pnum in range(0, fa.n_components):
+        curr_df = pathway_df.sort_values(by=f'pathway_{pnum}', ascending=False)        
+
+        outfile.write(f"Pathway {pnum}:\n")
+        outfile.write("\nTop Reviews:\n")
+
+        for idx, row in curr_df.head(3).iterrows():
+            outfile.write(f"Pathway Score: {row[f'pathway_{pnum}']}\n")
+            outfile.write(f"Review: {row['review']}\n\n")
+            outfile.write(f"Food Quality: {row['food_quality']}, Service Quality: {row['service_quality']}, Ambience Quality: {row['ambience_quality']}, Rating: {row['rating']}\n")
+            outfile.write("\n\n")
+
+
+        outfile.write("\nBottom Reviews:\n")
+
+        for idx, row in curr_df.tail(3).iterrows():
+            outfile.write(f"Pathway Score: {row[f'pathway_{pnum}']}\n")
+            outfile.write(f"Review: {row['review']}\n\n")
+            outfile.write(f"Food Quality: {row['food_quality']}, Service Quality: {row['service_quality']}, Ambience Quality: {row['ambience_quality']}, Rating: {row['rating']}\n")
+            outfile.write("\n")
+        
+        outfile.write("\n\n")
+        outfile.write("------------------------------------------------------------------------------------------------------------------------------------------\n")
+        outfile.write("\n\n")
+        outfile.flush()
+
+    outfile.close()
+
+
+'''
+TODOS: 
+
+Identify the cases where the pathway 0's activations are actually zero/negligible and the results flip from adding in the activations of the other pathways.
+
+Define a function that can retrieve cases where the input is the pathway number and the corresponding activation range, and the output is the corresponding review.
+
+'''
+
+
+
+
+
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--model_name', type=str, default='distilbert-base-uncased')
@@ -1296,20 +1451,21 @@ if __name__ == '__main__':
         
         pathway_df = pd.DataFrame(pathway_df)
 
-        attribute_cols = [col for col in final_df.columns if 'is_' in col] + ['predict_probability', 'predict_positive']
+        attribute_cols = [col for col in attribute_df.columns if 'is_' in col] + ['predict_probability', 'predict_positive']
         # compute the correlation between the attributes and the pathways
 
         corr_dict = ddict(list)
-
+        
         for pnum in range(fa.n_components):
             try:
-                corr,sig  = pearsonr(attribute_cols['is_positive'], pathway_df[f'pathway_{pnum}'])
+                corr,sig  = pearsonr(attribute_df['is_positive'], pathway_df[f'pathway_{pnum}'])
                 corr_dict['pathway'].append(pnum)
                 corr_dict['correlation'].append(corr)
                 corr_dict['p_value'].append(sig)
                 print(f"Correlation between positive class and pathway {pnum}: {corr}")
             except Exception as e:
-                import pdb; pdb.set_trace()
+                print(e)
+                
 
         corr_df = pd.DataFrame(corr_dict)
         corr_df.to_csv(f'../distilbert_trained_correlations/yelp_test_attribute_pathways_correlation_{args.fa_mode}_fa_{args.complexity}.csv', index=False)
@@ -1376,23 +1532,27 @@ if __name__ == '__main__':
     elif args.mode == 'SHAP-gpt-gen':
         SHAP_gpt_gen()
 
-    ### Compute the logistic regression coefficients to get the importance of each pathway and dump the results in a CSV file ### 
-    '''
-    One of the simplest options to get a feeling for the "influence" of a given parameter in a linear classification model (logistic being one of those), is to consider the magnitude of its coefficient times the standard deviation of the corresponding parameter in the data.
-    '''
+        ### Compute the logistic regression coefficients to get the importance of each pathway and dump the results in a CSV file ### 
+        
+        #### One of the simplest options to get a feeling for the "influence" of a given parameter in a linear classification model (logistic being one of those), is to consider the magnitude of its coefficient times the standard deviation of the corresponding parameter in the data.
+        
+    
+    
+    elif args.mode == 'gpt-salient-exs':
+        obtain_gpt_salient_examples()
+    
+    elif args.mode == 'yelp-salient-exs':
+        obtain_yelp_test_salient_examples()
+        
+    
     elif args.mode == 'do_lr':    
         get_lr_coefficients()
 
-    #### Additional analysis results which are not included in the main paper but are in the supplementary material ####
-
+        #### Additional analysis results which are not included in the main paper but are in the supplementary material ####
 
     elif args.mode == 'both-corr':
         get_dataset_correlations()
-
-
-    elif args.mode == 'compare-corr':
         compare_correlations()
-   
                 
     elif args.mode == 'pathway_imp':
         compare_pathway_importance()
