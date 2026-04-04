@@ -1,5 +1,18 @@
 # Terminology
 
+## FA terminology mapping
+
+Factor Analysis has standard terminology that maps to project-specific terms. The [factor-analysis.md](factor-analysis.md) document uses FA terminology throughout; this table helps translate.
+
+| FA term | Project term | Notes |
+|---------|-------------|-------|
+| **factor** | **pathway** | A latent pattern discovered by FA across neuron activations |
+| **observation** | **review** | Specifically, a review's 780-dimensional neuron activation vector |
+| **variable** | **neuron activation** | One of the 780 activation values per review |
+| **factor loadings** | **loadings** | No project-specific rename — "loadings" is used directly. A factor's loadings are the pattern of weights across all 780 neurons that define that pathway. |
+| **factor scores** | **pathway scores** | Per-review values saying how strongly each pathway is expressed in that review |
+| **noise variance / uniquenesses** | **noise variance** | No project-specific rename. Per-variable variance not explained by any factor. |
+
 ## Activations
 
 The numeric outputs of neurons (or layers) in the neural network when processing a review. In this project, activations are collected from three layers of the trained DistilBERT classifier:
