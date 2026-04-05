@@ -23,6 +23,7 @@ import shutil
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import FactorAnalysis
+from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 # --- Configuration ---
@@ -168,11 +169,14 @@ def load_reviews():
 
 
 def load_activations():
-    """Load activation vectors for all review sets.
-    Returns a dict keyed by review set name, each value is a numpy array
-    of shape (n_reviews, 780).
+    """Load activation vectors and targets for all review sets.
+    Returns (activations, targets) where each is a dict keyed by review set name.
+    activations values are numpy arrays of shape (n_reviews, 780).
+    targets values are numpy arrays of ints (1=positive, 0=negative), or None
+    for sets without labels.
     """
     activations = {}
+    targets = {}
 
     print("Loading activations...")
     for name, path in [
@@ -183,9 +187,11 @@ def load_activations():
     ]:
         data = json.load(open(path))
         activations[name] = np.array(data["hidden"])
+        if "targets" in data:
+            targets[name] = np.array(data["targets"])
         print(f"  {name}: {activations[name].shape}")
 
-    return activations
+    return activations, targets
 
 
 def fit_fa(activations, fa_config):
@@ -246,8 +252,9 @@ def compute_review_metrics(fa, original_scaled, scores):
     return r2, pathway_variance_fractions
 
 
-def compute_all_pathway_data(reviews, activations, fa_fits_config):
-    """For each FA fit, compute pathway scores, R², and variance fractions for all reviews.
+def compute_all_pathway_data(reviews, activations, targets, fa_fits_config):
+    """For each FA fit, compute pathway scores, R², variance fractions, and
+    pathway importance for all reviews.
     Mutates reviews in place, adding pathway_scores, reconstruction_r2,
     and pathway_variance_fractions dicts keyed by FA fit name.
     Returns fa_models dict with fitted model info for the index metadata.
@@ -259,11 +266,21 @@ def compute_all_pathway_data(reviews, activations, fa_fits_config):
         scaler, fa, n_pathways, exp_var_total, exp_var_per = fit_fa(activations, config)
         print(f"  {n_pathways} pathways, explained variance = {exp_var_total:.4f}")
 
+        # Compute pathway importance via logistic regression on train split
+        train_scaled = scaler.transform(activations["train"])
+        train_scores = fa.transform(train_scaled)
+        score_scaler = StandardScaler()
+        train_scores_std = score_scaler.fit_transform(train_scores)
+        lr = LogisticRegression(max_iter=1000)
+        lr.fit(train_scores_std, targets["train"])
+        print(f"  LR accuracy on train: {lr.score(train_scores_std, targets['train']):.4f}")
+
         fa_models[fit_name] = {
             "source_split": config["activation_key"],
             "n_pathways": n_pathways,
             "explained_variance_total": round(exp_var_total, 6),
             "explained_variance_per_pathway": [round(v, 6) for v in exp_var_per],
+            "pathway_importance": [round(float(c), 6) for c in lr.coef_[0]],
             "loadings": fa.components_.tolist(),
             "noise_variance": fa.noise_variance_.tolist(),
             "scaler_mean": scaler.mean_.tolist(),
@@ -556,7 +573,7 @@ def write_shap_buckets(reviews, shap_data, fa_models, output_dir):
 
 if __name__ == "__main__":
     reviews = load_reviews()
-    activations = load_activations()
+    activations, targets = load_activations()
 
     # Verify activation counts match review counts
     expected = {"train": 2700, "dev": 300, "test": 3000, "synthetic-gpt": 432}
@@ -564,7 +581,7 @@ if __name__ == "__main__":
         assert activations[source].shape[0] == count, \
             f"{source} activations ({activations[source].shape[0]}) != expected ({count})"
 
-    fa_models = compute_all_pathway_data(reviews, activations, FA_FITS)
+    fa_models = compute_all_pathway_data(reviews, activations, targets, FA_FITS)
     shap_data = load_shap_data(reviews)
 
     # Clean and recreate output directory
