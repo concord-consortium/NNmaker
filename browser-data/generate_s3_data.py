@@ -388,7 +388,7 @@ def load_shap_data(reviews):
     return shap_data
 
 
-def write_index(reviews, fa_models, output_dir):
+def write_index(reviews, fa_models, shap_data, output_dir):
     """Write the index.json file."""
     from collections import Counter
     source_counts = Counter()
@@ -441,7 +441,31 @@ def write_index(reviews, fa_models, output_dir):
             entry["reconstruction_r2"][key] = r["reconstruction_r2"][fit_name]
             entry["pathway_variance_fractions"][key] = r["pathway_variance_fractions"][fit_name]
 
+        # List FA fits that have SHAP data for this review
+        has_shap = []
+        for fit_name in fa_models:
+            key = f"{fit_name}-fa-{fa_models[fit_name]['n_pathways']}"
+            if (r["id"], fit_name) in shap_data:
+                has_shap.append(key)
+        if has_shap:
+            entry["has_shap"] = has_shap
+
         index_reviews.append(entry)
+
+    # Compute per-pathway min/max scores for each FA fit
+    for fa_key in fa_fits_metadata:
+        n = fa_fits_metadata[fa_key]["n_pathways"]
+        mins = [float("inf")] * n
+        maxs = [float("-inf")] * n
+        for entry in index_reviews:
+            scores = entry["pathway_scores"][fa_key]
+            for i in range(n):
+                if scores[i] < mins[i]:
+                    mins[i] = scores[i]
+                if scores[i] > maxs[i]:
+                    maxs[i] = scores[i]
+        fa_fits_metadata[fa_key]["pathway_score_min"] = mins
+        fa_fits_metadata[fa_key]["pathway_score_max"] = maxs
 
     index = {
         "metadata": {
@@ -549,7 +573,7 @@ if __name__ == "__main__":
     os.makedirs(OUTPUT_DIR)
 
     print("\nWriting output files...")
-    fa_fits_metadata = write_index(reviews, fa_models, OUTPUT_DIR)
+    fa_fits_metadata = write_index(reviews, fa_models, shap_data, OUTPUT_DIR)
     write_activation_buckets(reviews, activations, OUTPUT_DIR)
     print("Writing SHAP buckets...")
     write_shap_buckets(reviews, shap_data, fa_models, OUTPUT_DIR)
