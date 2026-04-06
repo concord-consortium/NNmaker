@@ -15,7 +15,6 @@ import sys
 
 CACHE_FILE = os.path.join(os.path.dirname(__file__), ".data_cache.pkl")
 TARGET_FA_FIT = "test"  # internal name; becomes "test-fa-7" in index
-TARGET_FA_FIT_KEY = None  # set after FA fitting, e.g. "test-fa-7"
 
 # Add browser-data/ to path so we can import generate_s3_data
 _browser_data_dir = os.path.join(os.path.dirname(__file__), "..", "browser-data")
@@ -62,7 +61,8 @@ def _load_fresh():
         return reviews, shap_data, fa_fit_key
     finally:
         os.chdir(original_dir)
-        sys.path.pop(0)
+        if _browser_data_dir in sys.path:
+            sys.path.remove(_browser_data_dir)
 
 
 def load_all(force_reload=False):
