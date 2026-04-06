@@ -180,3 +180,6 @@ browser-data/s3-dist/
 
 # Analysis cache
 analysis/.data_cache.pkl
+
+# Analysis generated reports
+analysis/reports/
