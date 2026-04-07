@@ -570,10 +570,48 @@ def get_pathway_scores(texts):
     return np.array(pathway_scores)
 
 
+def get_all_pathway_scores(texts):
+    """Score masked texts for all pathways at once via batched model inference.
+
+    Args:
+        texts: list of strings (masked review variants from SHAP)
+
+    Returns:
+        np.array of shape (len(texts), n_pathways)
+    """
+    if len(texts) == 0:
+        return np.array([]).reshape(0, fa.n_components)
+
+    # Tokenize all texts in one call
+    encoded = tokenizer(
+        list(texts),
+        padding=True,
+        truncation=True,
+        max_length=args.max_len,
+        return_tensors='pt',
+    )
+    ids = encoded['input_ids'].to(device)
+    mask = encoded['attention_mask'].to(device)
+
+    with torch.no_grad():
+        output_dict = model(ids, mask)
+
+    # Extract activations: hidden_state is (batch, 768),
+    # hook outputs are (batch, hidden_dim)
+    hidden = output_dict['hidden_state'].cpu().numpy()
+    act0 = activations["classifier.linear0"].cpu().numpy()
+    act2 = activations["classifier.linear2"].cpu().numpy()
+
+    # Concatenate to get (batch, 780) activation vectors
+    all_acts = np.concatenate([hidden, act0, act2], axis=1)
+
+    # Project through scaler + FA to get (batch, n_pathways)
+    return fa.transform(scaler.transform(all_acts))
+
 
 def dump_activations(model, ckpt_file, testing_loader, validation_loader, training_loader, args):
 
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     test_activations        = {'hidden':[], 'targets': [], 'text': []}
@@ -659,7 +697,7 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
 
 
 def dump_gpt_activations(model, ckpt_file, args):
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     pred_activations        = {'hidden':[]}
@@ -798,69 +836,98 @@ def compare_pathway_importance():
     plt.savefig(f'../distilbert_trained_results/pathway_importance_comparison_{args.complexity}_{args.fa_mode}.png')
     
 
-def SHAP_test_all():
-    test_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
+def compute_shap_word_associations(sent_ids, texts, output_csv, label=None):
+    """Run SHAP word-level attribution for all pathways on a set of reviews.
 
-    print(len(test_df))
-
-    model.load_state_dict(torch.load(ckpt_file))
+    Args:
+        sent_ids: list of integer IDs for each review
+        texts: list of raw review texts (will be cleaned via process_text)
+        output_csv: path to write the resulting CSV
+        label: optional prefix for progress messages (e.g. "train", "dev")
+    """
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
 
     print(f"Fitted FA with {fa.n_components} components")
 
-    labels = ['negative', 'positive']
-    # Explain using SHAP
-
     masker = shap.maskers.Text(tokenizer=tokenizer)
-
     word_associations = ddict(list)
 
-    for pnum in range(0, fa.n_components):
-        args.component = pnum
-        # Now explicitly use the correct Explainer
-        explainer = shap.Explainer(get_pathway_scores, masker=masker)
-        # explainer = shap.Explainer(get_pathway_scores)
+    total_available = len(sent_ids)
+    if args.max_reviews > 0:
+        sent_ids = sent_ids[:args.max_reviews]
+        texts = texts[:args.max_reviews]
+        print(f"Limiting{' ' + label if label else ''} to {args.max_reviews} reviews (of {total_available})")
 
-        # name,address,city,state,postal_code,latitude,longitude,stars,categories,review_stars,useful,funny,cool,date,num_sentences,num_words,year,rating,holc_grade,idx,review,location,american,italian,mexican,food_quality,service_quality,ambience_quality
+    prefix = f"[{label}] " if label else ""
 
+    # Single explainer for all pathways at once (multi-output)
+    explainer = shap.Explainer(get_all_pathway_scores, masker=masker)
 
-        sent_ids = test_df['idx'].tolist()
-        texts    = test_df['review'].tolist()
+    for review_num, (sent_id, org_text) in enumerate(zip(sent_ids, texts)):
+        text = process_text(org_text)
+        print(f"{prefix}Review {review_num+1}/{len(sent_ids)} (id={sent_id})", end='\r')
 
-        for sent_id, org_text in zip(sent_ids, texts):
+        # Get unmasked pathway scores for all pathways
+        all_unmasked = get_all_pathway_scores([text])  # shape (1, n_pathways)
+        unmasked_values = all_unmasked[0]  # shape (n_pathways,)
 
-            text            = process_text(org_text)
-            print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
+        # Run SHAP — returns values of shape (n_words, n_pathways)
+        shap_results = explainer([text])
 
-            unmasked_value  = get_pathway_prediction(text)
-            activations     = {}
-            shap_results    = explainer([text])
+        tokens = tokenizer.tokenize(text)
+        tokens = ['[CLS]'] + tokens + ['[SEP]']
 
-            # Get the pathway score for the text
-            # import pdb; pdb.set_trace()
-            tokens  =   tokenizer.tokenize(text)
-            tokens  =   ['[CLS]'] + tokens + ['[SEP]']
-            
-            words   = shap_results.data[0]
-            scores  = shap_results.values[0]
-            # import pdb; pdb.set_trace()
-            for word, score, token in zip(words, scores, tokens):
+        words = shap_results.data[0]
+        scores = shap_results.values[0]  # shape (n_words, n_pathways)
+        base_values = shap_results.base_values[0]  # shape (n_pathways,)
+
+        for pnum in range(fa.n_components):
+            for word_idx, (word, token) in enumerate(zip(words, tokens)):
                 word_associations['sent_id'].append(sent_id)
                 word_associations['word'].append(word)
                 word_associations['pathway'].append(pnum)
-                word_associations['score'].append(score)
+                word_associations['score'].append(scores[word_idx, pnum])
                 word_associations['text'].append(text)
                 word_associations['tokens'].append(token)
-                word_associations['base_value'].append(shap_results.base_values[0])
-                word_associations['unmasked_value'].append(unmasked_value)
+                word_associations['base_value'].append(base_values[pnum])
+                word_associations['unmasked_value'].append(unmasked_values[pnum])
 
+    print()
     word_associations = pd.DataFrame(word_associations)
-    word_associations.to_csv(f'../distilbert_trained_correlations/yelp_test_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv', index=False)
+    word_associations.to_csv(output_csv, index=False)
+    print(f"Wrote {output_csv}")
+
+
+def SHAP_yelp_test():
+    test_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
+    print(len(test_df))
+    compute_shap_word_associations(
+        sent_ids=test_df['idx'].tolist(),
+        texts=test_df['review'].tolist(),
+        output_csv=f'../distilbert_trained_correlations/yelp_test_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv',
+    )
+
+
+def SHAP_yelp_train():
+    # Split train/dev the same way as load_data() and generate_s3_data.py
+    full_df = pd.read_csv('../data/yelp_review_train.csv')
+    dev_df = full_df.sample(frac=0.1, random_state=42)
+    train_df = full_df.drop(dev_df.index).reset_index(drop=True)
+    dev_df = dev_df.reset_index(drop=True)
+
+    print(f"Train reviews: {len(train_df)}, Dev reviews: {len(dev_df)}")
+
+    for split_name, split_df in [("train", train_df), ("dev", dev_df)]:
+        texts = split_df['text'].tolist()
+        sent_ids = list(range(len(texts)))
+        out_path = f'../distilbert_trained_correlations/yelp_{split_name}_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv'
+        compute_shap_word_associations(sent_ids, texts, out_path, label=split_name)
 
 
 
 def SHAP_gpt_gen():
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     eps = 1e-10
 
@@ -931,7 +998,7 @@ def SHAP_gpt_gen():
 def get_dataset_correlations():
     fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
 
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     eps = 1e-10
@@ -1053,7 +1120,7 @@ def get_dataset_correlations():
 
 def compare_correlations():    
     fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
 
     eps = 1e-10
@@ -1300,6 +1367,7 @@ if __name__ == '__main__':
     parser.add_argument('--mode', type=str, default='predict')
     parser.add_argument('--component', type=int, default=0, help='Pathway component to analyze')
     parser.add_argument('--fa_mode', type=str, default='dev', help='Whether to fit the FA on the dev set or the test set activations')
+    parser.add_argument('--max_reviews', type=int, default=0, help='Limit SHAP to first N reviews (0 = all)')
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -1318,8 +1386,13 @@ if __name__ == '__main__':
     with open('../distilbert_trained_results/experiment_config.json', 'w') as f:
         json.dump(args_dict, f, indent=4)        
 
-    device                                             = torch.device("cuda" if torch.cuda.is_available() else "cpu")   
-    # device                                             = torch.device("cpu")                   
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    print(f"Using device: {device}")
 
     tokenizer                                          = AutoTokenizer.from_pretrained(args.model_name)
 
@@ -1343,7 +1416,7 @@ if __name__ == '__main__':
     ckpt_file = f'../ckpts/yelp_distilbert_trained_classifier_{args.complexity}.pt'
     
     try:
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         model.eval()
     except Exception as e:
         print("No existing checkpoint found, starting training from scratch. Error details:", e)
@@ -1374,7 +1447,7 @@ if __name__ == '__main__':
     #### Using the predicted BERT model for predicting on the test/validation YELP dataset ####            
     elif args.mode == 'predict':
 
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         testing_accuracy    = valid(model, testing_loader)
         print(f"Testing Accuracy: {testing_accuracy}")
         validation_accuracy = valid(model, validation_loader)
@@ -1383,7 +1456,7 @@ if __name__ == '__main__':
 
     #### Using the predicted BERT model for predicting on the generated GPT dataset ####            
     elif args.mode == 'predict-gpt':
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
 
         df = pd.read_csv('../data/synthetic_gpt_reviews.csv')
 
@@ -1409,7 +1482,7 @@ if __name__ == '__main__':
     ## Dumps the attributes for the YELP test data (in a CSV FILE) and the corresponding attention for each word in the review (word-wise attention)
     elif args.mode == 'dump_yelp_attr':
 
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         model.eval()
 
         dump_attribute_df(test_df, model, testing_loader, tokenizer, args)
@@ -1531,6 +1604,11 @@ if __name__ == '__main__':
 
     elif args.mode == 'SHAP-gpt-gen':
         SHAP_gpt_gen()
+
+    ### Use SHAP for yelp train and dev reviews ###
+
+    elif args.mode == 'SHAP-yelp-train':
+        SHAP_yelp_train()
 
         ### Compute the logistic regression coefficients to get the importance of each pathway and dump the results in a CSV file ### 
         
