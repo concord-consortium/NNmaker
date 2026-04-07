@@ -570,6 +570,44 @@ def get_pathway_scores(texts):
     return np.array(pathway_scores)
 
 
+def get_all_pathway_scores(texts):
+    """Score masked texts for all pathways at once via batched model inference.
+
+    Args:
+        texts: list of strings (masked review variants from SHAP)
+
+    Returns:
+        np.array of shape (len(texts), n_pathways)
+    """
+    if not texts:
+        return np.array([]).reshape(0, fa.n_components)
+
+    # Tokenize all texts in one call
+    encoded = tokenizer(
+        list(texts),
+        padding=True,
+        truncation=True,
+        max_length=args.max_len,
+        return_tensors='pt',
+    )
+    ids = encoded['input_ids'].to(device)
+    mask = encoded['attention_mask'].to(device)
+
+    with torch.no_grad():
+        output_dict = model(ids, mask)
+
+    # Extract activations: hidden_state is (batch, 768),
+    # hook outputs are (batch, hidden_dim)
+    hidden = output_dict['hidden_state'].cpu().numpy()
+    act0 = activations["classifier.linear0"].cpu().numpy()
+    act2 = activations["classifier.linear2"].cpu().numpy()
+
+    # Concatenate to get (batch, 780) activation vectors
+    all_acts = np.concatenate([hidden, act0, act2], axis=1)
+
+    # Project through scaler + FA to get (batch, n_pathways)
+    return fa.transform(scaler.transform(all_acts))
+
 
 def dump_activations(model, ckpt_file, testing_loader, validation_loader, training_loader, args):
 
