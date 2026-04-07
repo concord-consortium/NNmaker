@@ -798,56 +798,47 @@ def compare_pathway_importance():
     plt.savefig(f'../distilbert_trained_results/pathway_importance_comparison_{args.complexity}_{args.fa_mode}.png')
     
 
-def SHAP_yelp_test():
-    test_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
+def compute_shap_word_associations(sent_ids, texts, output_csv, label=None):
+    """Run SHAP word-level attribution for all pathways on a set of reviews.
 
-    print(len(test_df))
-
+    Args:
+        sent_ids: list of integer IDs for each review
+        texts: list of raw review texts (will be cleaned via process_text)
+        output_csv: path to write the resulting CSV
+        label: optional prefix for progress messages (e.g. "train", "dev")
+    """
     model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
 
     print(f"Fitted FA with {fa.n_components} components")
 
-    labels = ['negative', 'positive']
-    # Explain using SHAP
-
     masker = shap.maskers.Text(tokenizer=tokenizer)
-
     word_associations = ddict(list)
 
-    sent_ids = test_df['idx'].tolist()
-    texts    = test_df['review'].tolist()
-
+    total_available = len(sent_ids)
     if args.max_reviews > 0:
         sent_ids = sent_ids[:args.max_reviews]
         texts = texts[:args.max_reviews]
-        print(f"Limiting to {args.max_reviews} reviews (of {len(test_df)})")
+        print(f"Limiting{' ' + label if label else ''} to {args.max_reviews} reviews (of {total_available})")
 
-    for pnum in range(0, fa.n_components):
+    prefix = f"[{label}] " if label else ""
+
+    for pnum in range(fa.n_components):
         args.component = pnum
-        # Now explicitly use the correct Explainer
         explainer = shap.Explainer(get_pathway_scores, masker=masker)
-        # explainer = shap.Explainer(get_pathway_scores)
-
-        # name,address,city,state,postal_code,latitude,longitude,stars,categories,review_stars,useful,funny,cool,date,num_sentences,num_words,year,rating,holc_grade,idx,review,location,american,italian,mexican,food_quality,service_quality,ambience_quality
 
         for sent_id, org_text in zip(sent_ids, texts):
+            text = process_text(org_text)
+            print(f"{prefix}Processing sentence {sent_id} for pathway {pnum}", end='\r')
 
-            text            = process_text(org_text)
-            print(f"Processing sentence {sent_id} for pathway {pnum}", end='\r')
+            unmasked_value = get_pathway_prediction(text)
+            shap_results = explainer([text])
 
-            unmasked_value  = get_pathway_prediction(text)
-            activations     = {}
-            shap_results    = explainer([text])
+            tokens = tokenizer.tokenize(text)
+            tokens = ['[CLS]'] + tokens + ['[SEP]']
 
-            # Get the pathway score for the text
-            # import pdb; pdb.set_trace()
-            tokens  =   tokenizer.tokenize(text)
-            tokens  =   ['[CLS]'] + tokens + ['[SEP]']
-
-            words   = shap_results.data[0]
-            scores  = shap_results.values[0]
-            # import pdb; pdb.set_trace()
+            words = shap_results.data[0]
+            scores = shap_results.values[0]
             for word, score, token in zip(words, scores, tokens):
                 word_associations['sent_id'].append(sent_id)
                 word_associations['word'].append(word)
@@ -858,8 +849,36 @@ def SHAP_yelp_test():
                 word_associations['base_value'].append(shap_results.base_values[0])
                 word_associations['unmasked_value'].append(unmasked_value)
 
+    print()
     word_associations = pd.DataFrame(word_associations)
-    word_associations.to_csv(f'../distilbert_trained_correlations/yelp_test_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv', index=False)
+    word_associations.to_csv(output_csv, index=False)
+    print(f"Wrote {output_csv}")
+
+
+def SHAP_yelp_test():
+    test_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
+    print(len(test_df))
+    compute_shap_word_associations(
+        sent_ids=test_df['idx'].tolist(),
+        texts=test_df['review'].tolist(),
+        output_csv=f'../distilbert_trained_correlations/yelp_test_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv',
+    )
+
+
+def SHAP_yelp_train():
+    # Split train/dev the same way as load_data() and generate_s3_data.py
+    full_df = pd.read_csv('../data/yelp_review_train.csv')
+    dev_df = full_df.sample(frac=0.1, random_state=42)
+    train_df = full_df.drop(dev_df.index).reset_index(drop=True)
+    dev_df = dev_df.reset_index(drop=True)
+
+    print(f"Train reviews: {len(train_df)}, Dev reviews: {len(dev_df)}")
+
+    for split_name, split_df in [("train", train_df), ("dev", dev_df)]:
+        texts = split_df['text'].tolist()
+        sent_ids = list(range(len(texts)))
+        out_path = f'../distilbert_trained_correlations/yelp_{split_name}_shap_pathway_associations_{args.fa_mode}_fa_{args.complexity}.csv'
+        compute_shap_word_associations(sent_ids, texts, out_path, label=split_name)
 
 
 
@@ -1541,6 +1560,11 @@ if __name__ == '__main__':
 
     elif args.mode == 'SHAP-gpt-gen':
         SHAP_gpt_gen()
+
+    ### Use SHAP for yelp train and dev reviews ###
+
+    elif args.mode == 'SHAP-yelp-train':
+        SHAP_yelp_train()
 
         ### Compute the logistic regression coefficients to get the importance of each pathway and dump the results in a CSV file ### 
         
