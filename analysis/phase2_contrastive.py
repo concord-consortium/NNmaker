@@ -164,8 +164,12 @@ def generate_html(reviews, scores_matrix, isolation_matrix, valid_indices,
 body {{ font-family: -apple-system, system-ui, sans-serif; max-width: 1400px;
        margin: 0 auto; padding: 20px; background: #fafafa; }}
 h1 {{ border-bottom: 2px solid #333; padding-bottom: 10px; }}
-h2 {{ color: #2c5282; margin-top: 40px; }}
-h3 {{ color: #555; margin-top: 30px; }}
+h2 {{ color: #2c5282; margin-top: 40px; position: sticky; top: 0;
+     background: white; padding: 10px 0 5px 0; z-index: 20;
+     border-bottom: 2px solid #e2e8f0; }}
+h3 {{ color: #555; margin-top: 30px; position: sticky; top: 45px;
+     background: white; padding: 8px 0 5px 0; z-index: 10;
+     border-bottom: 1px solid #eee; }}
 .pathway-section {{ background: white; border-radius: 8px; padding: 20px;
                     margin: 20px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }}
 .review-card {{ border: 1px solid #e2e8f0; border-radius: 6px; padding: 15px;
@@ -179,7 +183,29 @@ h3 {{ color: #555; margin-top: 30px; }}
 .scores-row {{ display: flex; gap: 20px; align-items: flex-start;
                margin-top: 8px; flex-wrap: wrap; }}
 .meta {{ color: #888; font-size: 0.9em; }}
+.highlight-toggle {{ font-size: 0.8em; color: #4a7ab5; cursor: pointer;
+                     border: 1px solid #ccc; background: #f7f7f7; padding: 2px 8px;
+                     border-radius: 3px; margin-left: 8px; }}
+.highlight-toggle:hover {{ background: #eaeaea; }}
+.review-highlighted {{ display: none; }}
 </style>
+<script>
+function toggleHighlight(btn) {{
+    const card = btn.closest('.review-card');
+    const plain = card.querySelector('.review-plain');
+    const highlighted = card.querySelector('.review-highlighted');
+    if (!highlighted) return;
+    if (highlighted.style.display === 'none' || highlighted.style.display === '') {{
+        highlighted.style.display = 'block';
+        plain.style.display = 'none';
+        btn.textContent = 'Hide SHAP';
+    }} else {{
+        highlighted.style.display = 'none';
+        plain.style.display = 'block';
+        btn.textContent = 'Show SHAP';
+    }}
+}}
+</script>
 </head>
 <body>
 <h1>Phase 2: Contrastive Review Curation</h1>
@@ -205,14 +231,22 @@ h3 {{ color: #555; margin-top: 30px; }}
             for item in top:
                 review = item["review"]
                 highlighted = highlight_review_text(review, shap_data, p, n_pathways)
+                plain_text = html_lib.escape(review["text"])
+                has_shap = shap_data.get((review["id"], TARGET_FA_FIT)) is not None
                 sentiment = review.get("target_label", "unknown")
+                sources = ", ".join(review.get("sources", {}).keys())
                 isolation = item["isolation_score"]
 
                 html += '<div class="review-card">'
-                html += f'<div class="review-meta">Sentiment: {sentiment} | '
+                html += f'<div class="review-meta">Source: {sources} | Sentiment: {sentiment} | '
                 html += f'Target score: {item["target_score"]:.3f} | '
-                html += f'Isolation: {isolation:.3f}</div>'
-                html += f'<div class="review-text">{highlighted}</div>'
+                html += f'Isolation: {isolation:.3f}'
+                if has_shap:
+                    html += '<button class="highlight-toggle" onclick="toggleHighlight(this)">Show SHAP</button>'
+                html += '</div>'
+                html += f'<div class="review-text review-plain">{plain_text}</div>'
+                if has_shap:
+                    html += f'<div class="review-text review-highlighted">{highlighted}</div>'
                 html += f'<div class="scores-row">{format_scores_bar(item["pathway_scores"], p)}</div>'
                 html += "</div>"
 
@@ -246,6 +280,33 @@ def main():
     with open(OUTPUT_FILE, "w") as f:
         f.write(html)
     print(f"\nReport written to {OUTPUT_FILE}")
+
+    # Write JSON for easy programmatic access
+    import json
+    json_data = {}
+    for p in range(n_pathways):
+        json_data[f"pathway_{p}"] = {}
+        for group in ["positive", "negative", "indifferent"]:
+            top = get_top_reviews(
+                reviews, scores_matrix, isolation_matrix,
+                valid_indices, p, group
+            )
+            json_data[f"pathway_{p}"][group] = [
+                {
+                    "text": item["review"]["text"],
+                    "source": list(item["review"].get("sources", {}).keys()),
+                    "sentiment": item["review"].get("target_label"),
+                    "target_score": item["target_score"],
+                    "isolation_score": item["isolation_score"],
+                    "pathway_scores": item["pathway_scores"],
+                }
+                for item in top
+            ]
+
+    json_file = OUTPUT_FILE.replace(".html", ".json")
+    with open(json_file, "w") as f:
+        json.dump(json_data, f, indent=2)
+    print(f"JSON written to {json_file}")
 
 
 if __name__ == "__main__":
