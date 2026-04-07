@@ -573,7 +573,7 @@ def get_pathway_scores(texts):
 
 def dump_activations(model, ckpt_file, testing_loader, validation_loader, training_loader, args):
 
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     test_activations        = {'hidden':[], 'targets': [], 'text': []}
@@ -659,7 +659,7 @@ def dump_activations(model, ckpt_file, testing_loader, validation_loader, traini
 
 
 def dump_gpt_activations(model, ckpt_file, args):
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     pred_activations        = {'hidden':[]}
@@ -798,12 +798,12 @@ def compare_pathway_importance():
     plt.savefig(f'../distilbert_trained_results/pathway_importance_comparison_{args.complexity}_{args.fa_mode}.png')
     
 
-def SHAP_test_all():
+def SHAP_yelp_test():
     test_df = pd.read_csv('../data/yelp_review_test_gpt_rated.csv')
 
     print(len(test_df))
 
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
 
     print(f"Fitted FA with {fa.n_components} components")
@@ -815,6 +815,14 @@ def SHAP_test_all():
 
     word_associations = ddict(list)
 
+    sent_ids = test_df['idx'].tolist()
+    texts    = test_df['review'].tolist()
+
+    if args.max_reviews > 0:
+        sent_ids = sent_ids[:args.max_reviews]
+        texts = texts[:args.max_reviews]
+        print(f"Limiting to {args.max_reviews} reviews (of {len(test_df)})")
+
     for pnum in range(0, fa.n_components):
         args.component = pnum
         # Now explicitly use the correct Explainer
@@ -822,10 +830,6 @@ def SHAP_test_all():
         # explainer = shap.Explainer(get_pathway_scores)
 
         # name,address,city,state,postal_code,latitude,longitude,stars,categories,review_stars,useful,funny,cool,date,num_sentences,num_words,year,rating,holc_grade,idx,review,location,american,italian,mexican,food_quality,service_quality,ambience_quality
-
-
-        sent_ids = test_df['idx'].tolist()
-        texts    = test_df['review'].tolist()
 
         for sent_id, org_text in zip(sent_ids, texts):
 
@@ -840,7 +844,7 @@ def SHAP_test_all():
             # import pdb; pdb.set_trace()
             tokens  =   tokenizer.tokenize(text)
             tokens  =   ['[CLS]'] + tokens + ['[SEP]']
-            
+
             words   = shap_results.data[0]
             scores  = shap_results.values[0]
             # import pdb; pdb.set_trace()
@@ -860,7 +864,7 @@ def SHAP_test_all():
 
 
 def SHAP_gpt_gen():
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     eps = 1e-10
 
@@ -931,7 +935,7 @@ def SHAP_gpt_gen():
 def get_dataset_correlations():
     fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
 
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
     
     eps = 1e-10
@@ -1053,7 +1057,7 @@ def get_dataset_correlations():
 
 def compare_correlations():    
     fa, pathways, fa.n_components, prop_var_exp, scaler = acts2paths(args)
-    model.load_state_dict(torch.load(ckpt_file))
+    model.load_state_dict(torch.load(ckpt_file, map_location=device))
     model.eval()
 
     eps = 1e-10
@@ -1300,6 +1304,7 @@ if __name__ == '__main__':
     parser.add_argument('--mode', type=str, default='predict')
     parser.add_argument('--component', type=int, default=0, help='Pathway component to analyze')
     parser.add_argument('--fa_mode', type=str, default='dev', help='Whether to fit the FA on the dev set or the test set activations')
+    parser.add_argument('--max_reviews', type=int, default=0, help='Limit SHAP to first N reviews (0 = all)')
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -1318,8 +1323,13 @@ if __name__ == '__main__':
     with open('../distilbert_trained_results/experiment_config.json', 'w') as f:
         json.dump(args_dict, f, indent=4)        
 
-    device                                             = torch.device("cuda" if torch.cuda.is_available() else "cpu")   
-    # device                                             = torch.device("cpu")                   
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    print(f"Using device: {device}")
 
     tokenizer                                          = AutoTokenizer.from_pretrained(args.model_name)
 
@@ -1343,7 +1353,7 @@ if __name__ == '__main__':
     ckpt_file = f'../ckpts/yelp_distilbert_trained_classifier_{args.complexity}.pt'
     
     try:
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         model.eval()
     except Exception as e:
         print("No existing checkpoint found, starting training from scratch. Error details:", e)
@@ -1374,7 +1384,7 @@ if __name__ == '__main__':
     #### Using the predicted BERT model for predicting on the test/validation YELP dataset ####            
     elif args.mode == 'predict':
 
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         testing_accuracy    = valid(model, testing_loader)
         print(f"Testing Accuracy: {testing_accuracy}")
         validation_accuracy = valid(model, validation_loader)
@@ -1383,7 +1393,7 @@ if __name__ == '__main__':
 
     #### Using the predicted BERT model for predicting on the generated GPT dataset ####            
     elif args.mode == 'predict-gpt':
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
 
         df = pd.read_csv('../data/synthetic_gpt_reviews.csv')
 
@@ -1409,7 +1419,7 @@ if __name__ == '__main__':
     ## Dumps the attributes for the YELP test data (in a CSV FILE) and the corresponding attention for each word in the review (word-wise attention)
     elif args.mode == 'dump_yelp_attr':
 
-        model.load_state_dict(torch.load(ckpt_file))
+        model.load_state_dict(torch.load(ckpt_file, map_location=device))
         model.eval()
 
         dump_attribute_df(test_df, model, testing_loader, tokenizer, args)
