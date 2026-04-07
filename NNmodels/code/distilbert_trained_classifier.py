@@ -579,7 +579,7 @@ def get_all_pathway_scores(texts):
     Returns:
         np.array of shape (len(texts), n_pathways)
     """
-    if not texts:
+    if len(texts) == 0:
         return np.array([]).reshape(0, fa.n_components)
 
     # Tokenize all texts in one call
@@ -861,31 +861,37 @@ def compute_shap_word_associations(sent_ids, texts, output_csv, label=None):
 
     prefix = f"[{label}] " if label else ""
 
-    for pnum in range(fa.n_components):
-        args.component = pnum
-        explainer = shap.Explainer(get_pathway_scores, masker=masker)
+    # Single explainer for all pathways at once (multi-output)
+    explainer = shap.Explainer(get_all_pathway_scores, masker=masker)
 
-        for sent_id, org_text in zip(sent_ids, texts):
-            text = process_text(org_text)
-            print(f"{prefix}Processing sentence {sent_id} for pathway {pnum}", end='\r')
+    for review_num, (sent_id, org_text) in enumerate(zip(sent_ids, texts)):
+        text = process_text(org_text)
+        print(f"{prefix}Review {review_num+1}/{len(sent_ids)} (id={sent_id})", end='\r')
 
-            unmasked_value = get_pathway_prediction(text)
-            shap_results = explainer([text])
+        # Get unmasked pathway scores for all pathways
+        all_unmasked = get_all_pathway_scores([text])  # shape (1, n_pathways)
+        unmasked_values = all_unmasked[0]  # shape (n_pathways,)
 
-            tokens = tokenizer.tokenize(text)
-            tokens = ['[CLS]'] + tokens + ['[SEP]']
+        # Run SHAP — returns values of shape (n_words, n_pathways)
+        shap_results = explainer([text])
 
-            words = shap_results.data[0]
-            scores = shap_results.values[0]
-            for word, score, token in zip(words, scores, tokens):
+        tokens = tokenizer.tokenize(text)
+        tokens = ['[CLS]'] + tokens + ['[SEP]']
+
+        words = shap_results.data[0]
+        scores = shap_results.values[0]  # shape (n_words, n_pathways)
+        base_values = shap_results.base_values[0]  # shape (n_pathways,)
+
+        for pnum in range(fa.n_components):
+            for word_idx, (word, token) in enumerate(zip(words, tokens)):
                 word_associations['sent_id'].append(sent_id)
                 word_associations['word'].append(word)
                 word_associations['pathway'].append(pnum)
-                word_associations['score'].append(score)
+                word_associations['score'].append(scores[word_idx, pnum])
                 word_associations['text'].append(text)
                 word_associations['tokens'].append(token)
-                word_associations['base_value'].append(shap_results.base_values[0])
-                word_associations['unmasked_value'].append(unmasked_value)
+                word_associations['base_value'].append(base_values[pnum])
+                word_associations['unmasked_value'].append(unmasked_values[pnum])
 
     print()
     word_associations = pd.DataFrame(word_associations)
