@@ -338,6 +338,45 @@ def join_subword_tokens(group):
     return words
 
 
+def load_predictions(reviews):
+    """Load ML model classification predictions for review sets that have them.
+    Returns a dict mapping review_id -> {"classification": int, "classification_probability": float}.
+    """
+    predictions = {}
+
+    # Only test set has predictions for now
+    pred_sources = [
+        ("../NNmodels/distilbert_trained_results/yelp_test_attributes_simple.csv", "test"),
+    ]
+
+    for csv_path, review_set in pred_sources:
+        if not os.path.exists(csv_path):
+            print(f"  Predictions file not found: {csv_path}, skipping")
+            continue
+        print(f"Loading predictions: {csv_path}...")
+        pred_df = pd.read_csv(csv_path, usecols=["predict_positive", "predict_probability"])
+
+        source_index_to_review = {}
+        for r in reviews:
+            if review_set in r["sources"]:
+                for idx in r["sources"][review_set]:
+                    source_index_to_review[idx] = r
+
+        for idx in range(len(pred_df)):
+            if idx not in source_index_to_review:
+                continue
+            rid = source_index_to_review[idx]["id"]
+            row = pred_df.iloc[idx]
+            predictions[rid] = {
+                "classification": int(row["predict_positive"]),
+                "classification_probability": round(float(row["predict_probability"]), 6),
+            }
+
+        print(f"  {len(predictions)} predictions loaded")
+
+    return predictions
+
+
 def load_shap_data(reviews):
     """Load SHAP word-level data from all SHAP CSVs.
     Returns a dict keyed by (review_id, fa_fit_name) -> {base_values, unmasked_values, words}.
@@ -405,7 +444,7 @@ def load_shap_data(reviews):
     return shap_data
 
 
-def write_index(reviews, fa_models, shap_data, output_dir):
+def write_index(reviews, fa_models, shap_data, predictions, output_dir):
     """Write the index.json file."""
     from collections import Counter
     source_counts = Counter()
@@ -466,6 +505,9 @@ def write_index(reviews, fa_models, shap_data, output_dir):
                 has_shap.append(key)
         if has_shap:
             entry["has_shap"] = has_shap
+
+        if r["id"] in predictions:
+            entry.update(predictions[r["id"]])
 
         index_reviews.append(entry)
 
@@ -582,6 +624,7 @@ if __name__ == "__main__":
             f"{source} activations ({activations[source].shape[0]}) != expected ({count})"
 
     fa_models = compute_all_pathway_data(reviews, activations, targets, FA_FITS)
+    predictions = load_predictions(reviews)
     shap_data = load_shap_data(reviews)
 
     # Clean and recreate output directory
@@ -590,7 +633,7 @@ if __name__ == "__main__":
     os.makedirs(OUTPUT_DIR)
 
     print("\nWriting output files...")
-    fa_fits_metadata = write_index(reviews, fa_models, shap_data, OUTPUT_DIR)
+    fa_fits_metadata = write_index(reviews, fa_models, shap_data, predictions, OUTPUT_DIR)
     write_activation_buckets(reviews, activations, OUTPUT_DIR)
     print("Writing SHAP buckets...")
     write_shap_buckets(reviews, shap_data, fa_models, OUTPUT_DIR)

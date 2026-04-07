@@ -116,7 +116,9 @@ Each entry:
     "test-fa-7": [0.80, 0.08, ...],
     "dev-fa-6": [0.82, 0.06, ...]
   },
-  "has_shap": ["test-fa-7", "dev-fa-6"]
+  "has_shap": ["test-fa-7", "dev-fa-6"],
+  "classification": 1,
+  "classification_probability": 0.987654
 }
 ```
 
@@ -137,6 +139,8 @@ Each entry:
 | `reconstruction_r2` | object | Per-FA-fit R² measuring how well pathways reconstruct this review's activations |
 | `pathway_variance_fractions` | object | Per-FA-fit array showing each pathway's share of the reconstruction variance |
 | `has_shap` | string[] or absent | List of FA fit names that have SHAP data for this review. Omitted if the review has no SHAP data. |
+| `classification` | int or absent | Model's predicted sentiment: `1` = positive, `0` = negative. Only present for review sets with model predictions (currently test only). |
+| `classification_probability` | number or absent | Model's confidence in the predicted class (0–1). Only present when `classification` is present. |
 
 Metadata fields (`name`, `city`, `state`, `stars`, `review_stars`, `categories`) are present only for Yelp reviews. Synthetic reviews omit these fields.
 
