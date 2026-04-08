@@ -52,11 +52,96 @@ The main steps are:
 All the results of the pathway analysis will be stored in the `NNmodels/results` directory.
 
 
+## Repository Setup (CC Developers)
+
+This is a Concord Consortium (CC) fork of [ShoRit/NNmaker](https://github.com/ShoRit/NNmaker). The two repos may diverge — CC-specific work lives here and is not necessarily submitted upstream.
+
+### Remotes
+
+After cloning this repo, add the upstream remote:
+
+```
+git remote add upstream https://github.com/ShoRit/NNmaker.git
+```
+
+This gives you:
+- **origin** — `concord-consortium/NNmaker` (CC fork, where your PRs go)
+- **upstream** — `ShoRit/NNmaker` (Ritam's repo)
+
+### Branching workflow
+
+Your local `main` tracks `origin/main`. CC-specific feature branches are created from `main` as usual:
+
+```
+git checkout main
+git checkout -b NPW-123-my-feature
+# ... work, commit, push to origin, PR into origin/main
+```
+
+#### Pulling changes from upstream
+
+When Ritam makes changes you want in the CC fork:
+
+```
+git fetch upstream
+git checkout main
+git merge upstream/main   # or cherry-pick specific commits
+git push origin main
+```
+
+#### Contributing back upstream
+
+If you want to submit a PR to Ritam's repo, start your branch from `upstream/main` — not from `main` — so it stays free of CC-only changes:
+
+```
+git fetch upstream
+git checkout -b fix-for-upstream upstream/main
+# ... make changes, commit ...
+git push upstream fix-for-upstream
+# Open PR targeting upstream/main on ShoRit/NNmaker
+```
+
+To use those changes in the CC fork right away (without waiting for upstream acceptance), **merge** the branch into `main`:
+
+```
+git checkout main
+git merge fix-for-upstream
+git push origin main
+```
+
+Use `merge`, not `cherry-pick`. Merging preserves shared commit history, so when the PR is accepted upstream and you later `merge upstream/main`, git recognizes the common ancestors and avoids duplicate conflicts.
+
+**Note:** If upstream squash-merges the PR, the shared history is lost (the squashed commit has no common ancestor with your original commits). To reconnect history cleanly:
+
+```
+git fetch upstream
+
+# 1. Merge upstream history up to just before the squash commit.
+#    This incorporates any other upstream changes first, isolating
+#    those conflicts from the contributed work.
+git checkout main
+git merge <commit-before-squash>
+
+# 2. Rebase the original branch so it descends from the squash commit.
+#    The original commits drop away since they're already in the squash.
+git checkout fix-for-upstream
+git rebase upstream/main
+
+# 3. Merge the rebased branch into main. This should be clean since
+#    the only new commit is the squash, whose content is already in main.
+git checkout main
+git merge fix-for-upstream
+git push origin main
+```
+
+This ensures future `merge upstream/main` operations recognize the shared ancestry and avoid duplicate conflicts.
+
+Do not create a local `main` branch that tracks `upstream/main`. The local `main` should always track `origin/main`.
+
+
 ## Requirements
 
 The packages required to run the code are present in the `requirements.txt` file:
-
-
 
 
 
