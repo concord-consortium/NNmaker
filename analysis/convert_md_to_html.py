@@ -62,6 +62,11 @@ def main() -> None:
         reports / "blind_rating_instructions.html",
         "Blind Review Rating Instructions",
     )
+    convert(
+        analysis / "pathway_significance.md",
+        reports / "pathway_significance.html",
+        "Pathway Significance",
+    )
 
 
 if __name__ == "__main__":

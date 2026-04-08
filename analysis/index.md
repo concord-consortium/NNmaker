@@ -65,6 +65,10 @@ pathway meaning, and blind rating validates whether those guesses hold up:
 
 - [Pathway Meaning Observations](observations.html) — Synthesized findings across all phases, including blind rating validation results and revised hypotheses for each pathway.
 
+### Pathway Significance
+
+- [Pathway Significance](pathway_significance.html) — Point-biserial correlations between pathway scores and sentiment across all FA fits. Argues that "importance" values should not be shown for pathways without significant correlation to the output.
+
 ## Reports
 
 ### Analysis Phases
