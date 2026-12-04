@@ -2,12 +2,12 @@
 
 JSON data for ~6,400 Yelp and synthetic restaurant reviews, analyzed by a DistilBERT sentiment model. Includes neural network activations, Factor Analysis pathway scores, and per-word SHAP explanations.
 
-**Base URL**: `https://models-resources.s3.amazonaws.com/neural-pathways/data/v1/`
+**Base URL**: `https://models-resources.s3.amazonaws.com/neural-pathways/data/v2/`
 
 ## File layout
 
 ```
-neural-pathways/data/v1/
+neural-pathways/data/v2/
   index.json                       — summary data for all reviews (~7.7 MB)
   activations/{bucket}.json        — 780-dim activation vectors (256 files, ~50 MB total)
   shap/{fa-fit}/{bucket}.json      — per-word SHAP scores (256 files per fit, ~15 MB each)
