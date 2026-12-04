@@ -7,7 +7,7 @@
 set -euo pipefail
 
 BUCKET="models-resources"
-PREFIX="neural-pathways/data/v1"
+PREFIX="neural-pathways/data/v2"
 SRC_DIR="$(dirname "$0")/s3-dist"
 
 if [ ! -d "$SRC_DIR" ]; then
