@@ -30,6 +30,18 @@ from sklearn.preprocessing import StandardScaler
 EXPLAINED_VARIANCE_TARGET = 0.9
 OUTPUT_DIR = "s3-dist"
 
+# The model's layers, input to output, for drawing its shape (index.json metadata.layers).
+# load_activations reads each split's activations as one flat 780-wide array, so the split is
+# written here by hand, in the order NNmodels/code/distilbert_trained_classifier.py concatenates
+# them: the CLS embedding, then classifier.linear0, then classifier.linear2. DistilBERT reads a
+# sequence of tokens rather than a fixed set of neurons, so there is no input layer.
+MODEL_LAYERS = [
+    {"name": "CLS embedding", "size": 768, "group": "DistilBERT", "activation_offset": 0},
+    {"name": "Hidden 1", "size": 6, "group": "Classifier", "activation_offset": 768},
+    {"name": "Hidden 2", "size": 6, "group": "Classifier", "activation_offset": 774},
+    {"name": "Output", "size": 2, "group": "Classifier"},
+]
+
 # FA fit definitions: name -> (activation file, random seed)
 # Train uses seed=42 (matching generate_explorer_data.py)
 # Test and dev use seed=0 (sklearn default, matching generate_explorer_data_with_words.py)
@@ -192,6 +204,21 @@ def load_activations():
         print(f"  {name}: {activations[name].shape}")
 
     return activations, targets
+
+
+def model_layers(width):
+    """MODEL_LAYERS, after checking that its recorded layers cover the activation vector:
+    in order, from 0, with no gaps or overlaps, ending at width."""
+    next_offset = 0
+    for layer in MODEL_LAYERS:
+        if "activation_offset" not in layer:
+            continue
+        assert layer["activation_offset"] == next_offset, \
+            f"{layer['name']} starts at {layer['activation_offset']}, not {next_offset}"
+        next_offset += layer["size"]
+    assert next_offset == width, \
+        f"MODEL_LAYERS records {next_offset} activations, but the activations are {width} wide"
+    return MODEL_LAYERS
 
 
 def fit_fa(activations, fa_config):
@@ -444,7 +471,7 @@ def load_shap_data(reviews):
     return shap_data
 
 
-def write_index(reviews, fa_models, shap_data, predictions, output_dir):
+def write_index(reviews, fa_models, shap_data, predictions, layers, output_dir):
     """Write the index.json file."""
     from collections import Counter
     source_counts = Counter()
@@ -530,6 +557,7 @@ def write_index(reviews, fa_models, shap_data, predictions, output_dir):
         "metadata": {
             "fa_fits": fa_fits_metadata,
             "review_sets": review_sets_metadata,
+            "layers": layers,
         },
         "reviews": index_reviews,
     }
@@ -623,6 +651,10 @@ if __name__ == "__main__":
         assert activations[source].shape[0] == count, \
             f"{source} activations ({activations[source].shape[0]}) != expected ({count})"
 
+    widths = {source: acts.shape[1] for source, acts in activations.items()}
+    assert len(set(widths.values())) == 1, f"The splits' activations differ in width: {widths}"
+    layers = model_layers(next(iter(widths.values())))
+
     fa_models = compute_all_pathway_data(reviews, activations, targets, FA_FITS)
     predictions = load_predictions(reviews)
     shap_data = load_shap_data(reviews)
@@ -633,7 +665,7 @@ if __name__ == "__main__":
     os.makedirs(OUTPUT_DIR)
 
     print("\nWriting output files...")
-    fa_fits_metadata = write_index(reviews, fa_models, shap_data, predictions, OUTPUT_DIR)
+    fa_fits_metadata = write_index(reviews, fa_models, shap_data, predictions, layers, OUTPUT_DIR)
     write_activation_buckets(reviews, activations, OUTPUT_DIR)
     print("Writing SHAP buckets...")
     write_shap_buckets(reviews, shap_data, fa_models, OUTPUT_DIR)
