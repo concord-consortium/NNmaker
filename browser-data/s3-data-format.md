@@ -96,9 +96,9 @@ Optional. The layers of the model behind the data, input to output, for drawing 
 | `name` | Shown under the layer, e.g. `"CLS embedding"`, `"Input words"` |
 | `size` | How many neurons the layer has |
 | `group` | Optional. The part of the model the layer belongs to, e.g. `"DistilBERT"`. Neighboring layers with the same group are drawn boxed together under that label. |
-| `activation_offset` | Optional. Where this layer's neurons start in each review's activation vector, when the data records them. Absent for a layer whose values aren't recorded. |
+| `activation_offset` | Optional. Where this layer's neurons start in each review's activation vector, when the data records them. Absent for a layer whose values aren't recorded: leave the key out rather than writing `null`. |
 
-The layers with an `activation_offset` cover the activation vector exactly: their offsets and sizes run from 0 to the last activation with no gaps or overlaps. When a dataset also has a `metadata.network` (the generated alien datasets), the sizes are the network's: its vocabulary's length, then each weight layer's row count.
+The layers with an `activation_offset` come in list order and cover the activation vector exactly: their offsets are whole numbers, and with their sizes they run from 0 to the last activation with no gaps or overlaps. When a dataset also has a `metadata.network` (the generated alien datasets), the sizes are the network's: its vocabulary's length, then each weight layer's row count.
 
 The Yelp data's layers:
 
